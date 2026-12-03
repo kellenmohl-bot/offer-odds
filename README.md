@@ -4,7 +4,7 @@ An investment banking recruiting pipeline planner. It estimates your odds of lan
 
 Built by Kellen Mohl for the TO 301 optional AI project (Ross School of Business, Fall 2026).
 
-**Live site:** _add your link here after deploying_
+**Live site:** https://kellenmohl-bot.github.io/offer-odds/
 
 ## TO 301 concepts used
 | Concept | Where |
