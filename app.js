@@ -21,7 +21,7 @@
     ],
     firms: [], // named target firms: { name, tier (tier name), difficulty 1-5, network, mustApply, note, custom }
   };
-  const DIFFICULTY_LABELS = { 1: "1 · Easier", 2: "2 · Somewhat easier", 3: "3 · Tier average", 4: "4 · Harder", 5: "5 · Much harder" };
+  const DIFFICULTY_LABELS = { 1: "Easier than average", 2: "A bit easier", 3: "Average for its type", 4: "Harder", 5: "Much harder" };
   const NETWORK_LEVELS = ["Low", "Medium", "High"];
 
   const TIER_FIELDS = [
@@ -200,12 +200,12 @@
   function renderFirmTable() {
     const table = $("firm-table");
     if (!state.firms.length) {
-      table.innerHTML = `<tr><td class="firm-empty">No firms yet. Until you add some, the model uses the tier averages above.</td></tr>`;
+      table.innerHTML = `<tr><td class="firm-empty">No banks added yet. That's fine: the plan above uses average odds for each type of bank. Add banks to get advice on specific ones.</td></tr>`;
       return;
     }
     const tierOptions = (cur) => state.tiers.map((t) => `<option ${t.name === cur ? "selected" : ""}>${esc(t.name)}</option>`).join("") +
       (state.tiers.some((t) => t.name === cur) ? "" : `<option selected value="">(pick a tier)</option>`);
-    let html = `<tr><th>Firm</th><th>Tier</th><th title="1 = easier than the tier average, 3 = tier average, 5 = much harder">Difficulty</th><th title="How much networking raises your odds at this firm">Networking matters</th><th title="Force the optimizer to include this firm">Must apply</th><th>P(offer) cold</th><th>P(offer) networked</th><th>Optimal plan</th><th></th></tr>`;
+    let html = `<tr><th>Bank</th><th>Type of bank</th><th title="Compared with the average bank of its type">How hard to get in</th><th title="How much networking raises your odds at this bank">Does networking help?</th><th title="Make the plan include this bank no matter what">Must apply</th><th title="Chance one application ends in an offer: applying cold → networking first">Offer chance<br>cold → networked</th><th>Recommendation</th><th></th></tr>`;
     state.firms.forEach((f, j) => {
       html += `<tr data-j="${j}">
         <td><span class="firm-name">${esc(f.name)}</span>${f.custom ? `<span class="tag-custom">custom</span>` : ""}<span class="firm-note">${esc(f.note || "")}</span></td>
@@ -213,8 +213,8 @@
         <td><select data-k="difficulty" aria-label="Difficulty for ${esc(f.name)}">${[1, 2, 3, 4, 5].map((d) => `<option value="${d}" ${+f.difficulty === d ? "selected" : ""}>${DIFFICULTY_LABELS[d]}</option>`).join("")}</select></td>
         <td><select data-k="network" aria-label="Networking importance for ${esc(f.name)}">${NETWORK_LEVELS.map((n) => `<option ${f.network === n ? "selected" : ""}>${n}</option>`).join("")}</select></td>
         <td style="text-align:center"><input type="checkbox" data-k="mustApply" ${f.mustApply ? "checked" : ""} aria-label="Must apply to ${esc(f.name)}" /></td>
-        <td id="firm-pc-${j}">--</td><td id="firm-pn-${j}">--</td><td id="firm-dec-${j}">--</td>
-        <td><button class="icon-btn" data-del="${j}" title="Remove firm">×</button></td>
+        <td id="firm-pc-${j}" class="nowrap">--</td><td id="firm-dec-${j}">--</td>
+        <td><button class="icon-btn" data-del="${j}" title="Remove bank">×</button></td>
       </tr>`;
     });
     table.innerHTML = html;
@@ -223,14 +223,13 @@
   // Fill in the read-only odds and the optimizer's decision for each firm
   function renderFirmOutputs(tiers, firms, decisions) {
     firms.forEach((f, j) => {
-      const pc = $("firm-pc-" + j), pn = $("firm-pn-" + j), dec = $("firm-dec-" + j);
+      const pc = $("firm-pc-" + j), dec = $("firm-dec-" + j);
       if (!pc) return;
-      if (f.tierIndex < 0) { pc.textContent = pn.textContent = "--"; dec.innerHTML = `<span class="decision skip">Pick a tier</span>`; return; }
+      if (f.tierIndex < 0) { pc.textContent = "--"; dec.innerHTML = `<span class="decision skip">Pick a type</span>`; return; }
       const fo = M.funnel(M.firmOdds(f, tiers[f.tierIndex]));
-      pc.textContent = pct(fo.cold, 2);
-      pn.textContent = pct(fo.net, 2);
+      pc.textContent = `${pct(fo.cold, 2)} → ${pct(fo.net, 2)}`;
       const d = decisions ? decisions[j] : null;
-      dec.innerHTML = !d ? "--" : d === "net" ? `<span class="decision net">Network + apply</span>` : d === "cold" ? `<span class="decision cold">Apply cold</span>` : `<span class="decision skip">Skip</span>`;
+      dec.innerHTML = !d ? "--" : d === "net" ? `<span class="decision net">Network, then apply</span>` : d === "cold" ? `<span class="decision cold">Apply cold</span>` : `<span class="decision skip">Skip</span>`;
     });
   }
 
@@ -330,8 +329,8 @@
     }
     $("funnel-adjust").textContent = adjust;
     const f = M.funnel(t);
-    const labels = ["Apply", "First round", "Superday", "Offer"];
-    const conds = ["", "P(1st round)", "P(superday | 1st round)", "P(offer | superday)"];
+    const labels = ["You apply", "First-round interview", "Superday (final round)", "Offer"];
+    const conds = ["", "chance", "chance after a first round", "chance after a superday"];
 
     function bars(stages, condVals, cls) {
       return `<div class="${cls}">` + stages.map((v, s) => `
@@ -347,7 +346,7 @@
 
     const mult = f.cold > 0 ? f.net / f.cold : null;
     $("funnel-callout").innerHTML = mult
-      ? `At <strong>${subject}</strong>, networking multiplies your odds per application by <strong>${fmt(mult, 1)}x</strong>, but it costs <strong>${fmt(t.netHours, 1)} extra hours</strong>. The optimizer decides whether that trade is worth it.`
+      ? `At <strong>${subject}</strong>, networking makes an offer <strong>${fmt(mult, 1)}x as likely</strong> per application (${pct(f.cold, 2)} → ${pct(f.net, 2)}), but costs <strong>${fmt(t.netHours, 1)} extra hours</strong>. The Best plan tab decides where that trade is worth it.`
       : "";
 
     charts.funnel.data.labels = tiers.map((x) => x.name);
@@ -371,8 +370,8 @@
     $("odds-p").textContent = pct(pAny);
     $("odds-e").textContent = fmt(st.mean, 2);
     $("odds-sd").textContent = fmt(st.sd, 2);
-    $("odds-need-label").textContent = `Apps needed for ${pct(g.target, 0)}`;
-    $("odds-need").textContent = Number.isFinite(need) ? need + (need > t.firms ? ` (only ${t.firms} firms)` : "") : "not reachable";
+    $("odds-need-label").textContent = `Applications needed for your ${pct(g.target, 0)} goal`;
+    $("odds-need").textContent = Number.isFinite(need) ? need + (need > t.firms ? ` (only ${t.firms} banks exist)` : "") : "not reachable";
     $("odds-need").style.fontSize = need > t.firms ? "18px" : "";
 
     $("odds-formula").textContent = `P(X ≥ 1) = 1 − (1 − ${p.toFixed(4)})^${n} = ${pct(pAny)}`;
@@ -434,7 +433,7 @@
     renderFormulation(tiers, firms, groups, g);
     const table = $("plan-table");
     if (!sol.feasible) {
-      table.innerHTML = "<tr><td>No feasible plan. Your minimum applications or must-apply firms need more hours than your budget, or exceed the firms available.</td></tr>";
+      table.innerHTML = "<tr><td>No plan fits. Your minimum applications or must-apply banks need more hours than you have, or more banks than exist. Add hours in Step 1 or lower the minimums under Advanced.</td></tr>";
       $("plan-callout").textContent = "";
       charts.plan.data.labels = [];
       charts.plan.data.datasets[0].data = [];
@@ -442,7 +441,7 @@
       return;
     }
     const decisions = M.planByFirm(groups, sol.plan);
-    let rows = `<tr><th>Tier / firm</th><th>Cold</th><th>Networked</th><th>Total apps</th><th>Hours</th><th>E[offers]</th></tr>`;
+    let rows = `<tr><th>Type of bank / bank</th><th>Apply cold</th><th>Network, then apply</th><th>Total applications</th><th>Hours</th><th>Offers expected</th></tr>`;
     const line = (label, c, w, hours, e, cls, tdCls) =>
       `<tr class="${cls || ""}"><td class="${tdCls || ""}">${label}</td><td>${c}</td><td>${w}</td><td>${c + w}</td><td>${fmt(hours, 1)}</td><td>${fmt(e, 3)}</td></tr>`;
     tiers.forEach((t, i) => {
@@ -462,13 +461,13 @@
       namedHere.forEach(({ f, j }) => {
         const fo = M.funnel(M.firmOdds(f, t)), d = decisions[j];
         const fc = d === "cold" ? 1 : 0, fw = d === "net" ? 1 : 0;
-        detail.push(line(`${esc(f.name)} <span class="decision ${d}">${d === "net" ? "Network + apply" : d === "cold" ? "Apply cold" : "Skip"}</span>`,
+        detail.push(line(`${esc(f.name)} <span class="decision ${d}">${d === "net" ? "Network, then apply" : d === "cold" ? "Apply cold" : "Skip"}</span>`,
           fc, fw, fc * g.hoursPerApp + fw * (g.hoursPerApp + t.netHours), fc * fo.cold + fw * fo.net, "", "indent"));
       });
       const restK = groups.findIndex((gr) => gr.kind === "tier" && gr.tierIndex === i);
       if (restK >= 0) {
         const pl = sol.plan[restK], f = M.funnel(groups[restK]);
-        detail.push(line(`Other ${esc(t.name)} firms (${groups[restK].firms} available)`, pl.cold, pl.net,
+        detail.push(line(`Other ${esc(t.name)} banks (${groups[restK].firms} available)`, pl.cold, pl.net,
           pl.cold * g.hoursPerApp + pl.net * (g.hoursPerApp + t.netHours), pl.cold * f.cold + pl.net * f.net, "", "indent"));
       }
       rows += detail.join("");
@@ -481,9 +480,9 @@
     const options = [];
     tiers.forEach((t, i) => {
       const f = M.funnel(t);
-      const label = firms.some((x) => x.tierIndex === i) ? `other ${t.name} firms` : `${t.name} firms`;
-      options.push({ label: `cold applications to ${label}`, rate: f.cold / g.hoursPerApp });
-      options.push({ label: `networked applications to ${label}`, rate: f.net / (g.hoursPerApp + t.netHours) });
+      const label = firms.some((x) => x.tierIndex === i) ? `other ${t.name} banks` : `${t.name} banks`;
+      options.push({ label: `cold applications to ${label.replace(" firms", " banks")}`, rate: f.cold / g.hoursPerApp });
+      options.push({ label: `networking with ${label.replace(" firms", " banks")}`, rate: f.net / (g.hoursPerApp + t.netHours) });
     });
     firms.forEach((fm) => {
       if (fm.tierIndex < 0) return;
@@ -492,7 +491,7 @@
       options.push({ label: `networking with ${fm.name}`, rate: f.net / (g.hoursPerApp + t.netHours) });
     });
     options.sort((a, b) => b.rate - a.rate);
-    $("plan-callout").innerHTML = `The best use of an hour is <strong>${esc(options[0].label)}</strong> at ${options[0].rate.toFixed(4)} expected offers per hour, followed by ${esc(options[1].label)} (${options[1].rate.toFixed(4)}). The optimizer trades these per-hour returns off against the firm limits and your minimums to fill the hours budget. This plan gives a <strong>${pct(sol.pAtLeastOne)}</strong> chance of at least one offer.`;
+    $("plan-callout").innerHTML = `<strong>Why this plan?</strong> Your hours go furthest on <strong>${esc(options[0].label)}</strong>, then ${esc(options[1].label)}. The plan uses those first, until it runs out of banks or hours, while respecting your minimums. Result: your chance of at least one offer is <strong>${pct(sol.pAtLeastOne)}</strong>.`;
 
     const kMax = Math.max(4, cutoff(sol.distribution));
     const ks = Array.from({ length: kMax + 1 }, (_, k) => k);
@@ -515,10 +514,10 @@
     charts.sens.data.datasets[1].pointRadius = radius;
     charts.sens.update();
 
-    let html = `<tr><th>Hours / week</th><th>Total hours</th><th>Expected offers</th><th>P(at least one offer)</th><th>Marginal value of the last hour/week</th></tr>`;
+    let html = `<tr><th>Hours per week</th><th>Total hours</th><th>Offers expected</th><th>Chance of at least 1 offer</th><th>Extra offers from this hour/week</th></tr>`;
     rows.forEach((r) => {
       html += `<tr class="${r.hoursPerWeek === base ? "base" : ""}"><td>${r.hoursPerWeek}${r.hoursPerWeek === base ? " (current)" : ""}</td><td>${fmt(r.hoursPerWeek * g.weeks, 0)}</td>
-        <td>${r.feasible ? fmt(r.expected, 3) : "infeasible"}</td><td>${r.feasible ? pct(r.pAtLeastOne) : "--"}</td>
+        <td>${r.feasible ? fmt(r.expected, 3) : "no plan fits"}</td><td>${r.feasible ? pct(r.pAtLeastOne) : "--"}</td>
         <td>${r.marginal === null ? "--" : "+" + fmt(r.marginal, 3) + " offers"}</td></tr>`;
     });
     $("sens-table").innerHTML = html;
@@ -533,29 +532,60 @@
     const next = rows.find((r) => r.hoursPerWeek === base + 1);
     let text = "";
     if (cur && next && cur.feasible && next.feasible) {
-      text += `Going from <strong>${base} to ${base + 1} hours per week</strong> adds <strong>${fmt(next.expected - cur.expected, 3)} expected offers</strong> and moves P(at least one offer) from ${pct(cur.pAtLeastOne)} to ${pct(next.pAtLeastOne)}. `;
+      text += `One more hour a week (<strong>${base} → ${base + 1}</strong>) raises your chance of at least one offer from <strong>${pct(cur.pAtLeastOne)} to ${pct(next.pAtLeastOne)}</strong> (+${fmt(next.expected - cur.expected, 2)} offers expected). `;
     }
     text += needH !== null
-      ? `To reach your <strong>${pct(g.target, 0)}</strong> target you need at least <strong>${needH} hours per week</strong> over ${g.weeks} weeks.`
-      : `Your ${pct(g.target, 0)} target is not reachable with the firms available, even at 60 hours per week. Add firms or raise your stage probabilities.`;
+      ? `To reach your <strong>${pct(g.target, 0)}</strong> goal you need at least <strong>${needH} hours per week</strong> over ${g.weeks} weeks.`
+      : `Your ${pct(g.target, 0)} goal isn't reachable with the banks available, even at 60 hours per week. Add banks or raise the odds under Advanced.`;
     $("sens-callout").innerHTML = text;
+    return needH;
   }
 
   /* ---------- KPIs ---------- */
   function renderKpis(sol, g) {
     if (!sol.feasible) {
       ["kpi-p", "kpi-e", "kpi-apps", "kpi-hours"].forEach((id) => ($(id).textContent = "--"));
-      $("kpi-p-sub").textContent = "no feasible plan";
+      $("kpi-p-sub").textContent = "no plan fits";
       return;
     }
     $("kpi-p").textContent = pct(sol.pAtLeastOne);
-    $("kpi-p-sub").textContent = sol.pAtLeastOne >= g.target ? `meets your ${pct(g.target, 0)} target` : `below your ${pct(g.target, 0)} target`;
+    $("kpi-p-sub").textContent = sol.pAtLeastOne >= g.target ? `meets your ${pct(g.target, 0)} goal` : `below your ${pct(g.target, 0)} goal`;
     $("kpi-e").textContent = fmt(sol.expected, 2);
     const nNet = sol.plan.reduce((a, p) => a + p.net, 0);
     $("kpi-apps").textContent = sol.totalApps;
     $("kpi-apps-sub").textContent = `${nNet} networked, ${sol.totalApps - nNet} cold`;
     $("kpi-hours").textContent = fmt(sol.hoursUsed, 1);
     $("kpi-hours-sub").textContent = `of ${fmt(sol.H, 0)} available`;
+  }
+
+  /* ---------- Plain-English summary ---------- */
+  function renderSummary(sol, g, needH, firms, decisions) {
+    const el = $("plan-summary");
+    if (!sol.feasible) {
+      el.innerHTML = `<strong>No plan fits your time.</strong> Your minimum applications or must-apply banks need more hours than you have. Add hours in Step 1, or lower the minimums under Advanced.`;
+      return;
+    }
+    const nNet = sol.plan.reduce((a, p) => a + p.net, 0), nCold = sol.totalApps - nNet;
+    const banks = (n) => n + (n === 1 ? " bank" : " banks");
+    const parts = [];
+    if (nNet) parts.push(`network with ${banks(nNet)}`);
+    if (nCold) parts.push(`apply cold to ${banks(nCold)}`);
+    const what = parts.length ? parts.join(" and ") : "send no applications";
+    let text = `With <strong>${fmt(g.hoursPerWeek, 0)} hrs/week for ${g.weeks} weeks</strong>, your best plan is to <strong>${what}</strong>. ` +
+      `That puts your <strong>chance of at least one offer at ${pct(sol.pAtLeastOne, 0)}</strong> (about ${fmt(sol.expected, 1)} offers on average). `;
+    if (sol.pAtLeastOne >= g.target) text += `That meets your ${pct(g.target, 0)} goal.`;
+    else if (needH !== null) text += `That's below your ${pct(g.target, 0)} goal. You'd need about <strong>${needH} hrs/week</strong> to reach it.`;
+    else text += `Your ${pct(g.target, 0)} goal isn't reachable with these banks, even at 60 hrs/week.`;
+    if (decisions && firms.length) {
+      const pick = (d) => firms.map((f, j) => (decisions[j] === d ? esc(f.name) : null)).filter(Boolean);
+      const net = pick("net"), cold = pick("cold"), skip = pick("skip");
+      const bits = [];
+      if (net.length) bits.push(`network with ${net.join(", ")}`);
+      if (cold.length) bits.push(`apply cold to ${cold.join(", ")}`);
+      if (skip.length) bits.push(`skip ${skip.join(", ")}`);
+      text += `<br><span class="summary-firms">Your banks: ${bits.join("; ")}.</span>`;
+    }
+    el.innerHTML = text;
   }
 
   /* ---------- Main update ---------- */
@@ -573,7 +603,8 @@
     renderOdds(tiers, g);
     const decisions = renderOptimizer(tiers, firms, groups, g, sol);
     renderFirmOutputs(tiers, firms, decisions);
-    renderSensitivity(groups, g);
+    const needH = renderSensitivity(groups, g);
+    renderSummary(sol, g, needH, firms, decisions);
   }
 
   /* ---------- Events ---------- */
@@ -612,7 +643,7 @@
     $("btn-add-bb").addEventListener("click", () => {
       const before = state.firms.length;
       FIRM_DB.filter((f) => f.tier === "Bulge Bracket" && !state.firms.some((x) => x.name === f.name)).forEach((f) => addFirm(f.name));
-      setFirmMsg(`Added ${state.firms.length - before} bulge bracket firm(s).`);
+      setFirmMsg(`Added ${state.firms.length - before} bulge bracket bank(s).`);
       renderFirmTable();
       update(true);
     });
@@ -638,13 +669,13 @@
       update(true);
     });
 
-    document.querySelectorAll(".tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach((b) => { b.classList.toggle("active", b === btn); b.setAttribute("aria-selected", b === btn); });
-        document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + btn.dataset.tab));
-        Object.values(charts).forEach((c) => c.resize());
-      });
-    });
+    const openTab = (name) => {
+      document.querySelectorAll(".tab").forEach((b) => { const on = b.dataset.tab === name; b.classList.toggle("active", on); b.setAttribute("aria-selected", on); });
+      document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + name));
+      Object.values(charts).forEach((c) => c.resize());
+    };
+    document.querySelectorAll(".tab").forEach((btn) => btn.addEventListener("click", () => openTab(btn.dataset.tab)));
+    document.querySelectorAll("[data-goto]").forEach((a) => a.addEventListener("click", () => openTab(a.dataset.goto)));
   }
 
   /* ---------- Start ---------- */

@@ -6,6 +6,13 @@ Built by Kellen Mohl for the TO 301 optional AI project (Ross School of Business
 
 **Live site:** https://kellenmohl-bot.github.io/offer-odds/
 
+## How to use it
+1. **Set your time:** hours per week, weeks of recruiting, and your goal.
+2. **Pick your target banks** (optional): search the built-in list or type any firm.
+3. **Read your best plan:** a plain-English sentence at the top says where to network, where to apply cold, and your chance of at least one offer.
+
+The "Dig deeper" tabs explain each piece, and each has a "Show the math" panel with the formulas. The starting odds for each type of bank are under "Advanced" (collapsed by default).
+
 ## TO 301 concepts used
 | Concept | Where |
 |---|---|
