@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Offer Odds | Validation tests</title>
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    .pass { color: #1f7a4d; font-weight: 700; }
+    .fail { color: #b42318; font-weight: 700; }
+    .summary { font-size: 20px; font-weight: 700; margin: 8px 0 14px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="brand"><span class="logo">OO</span><div><h1>Validation tests</h1><p class="tagline">math.js checked against TO 301 slide examples and brute force</p></div></div>
+      <p class="course-tag"><a href="index.html" style="color:inherit">Back to the app</a></p>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="card" style="margin-top:22px">
+      <p class="summary" id="summary">Running...</p>
+      <div class="table-scroll"><table id="results"></table></div>
+    </div>
+  </main>
+  <script src="lib/solver.global.js"></script>
+  <script src="math.js"></script>
+  <script src="tests.js"></script>
+  <script>
+    const results = OfferTests.runTests(OfferMath);
+    const passed = results.filter((r) => r.pass).length;
+    document.getElementById("summary").innerHTML =
+      `<span class="${passed === results.length ? "pass" : "fail"}">${passed} / ${results.length} tests pass</span>`;
+    let html = "<tr><th>Result</th><th>Test</th><th>Computed</th><th>Expected</th><th>Tolerance</th></tr>";
+    results.forEach((r) => {
+      html += `<tr><td class="${r.pass ? "pass" : "fail"}">${r.pass ? "PASS" : "FAIL"}</td><td>${r.name}</td>` +
+        `<td>${(+r.actual).toFixed(5)}</td><td>${(+r.expected).toFixed(5)}</td><td>${r.tol}</td></tr>`;
+    });
+    document.getElementById("results").innerHTML = html;
+  </script>
+</body>
+</html>
