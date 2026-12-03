@@ -118,31 +118,127 @@
     return probs;
   }
 
+  /* ---------- Specific firms (on top of tiers) ---------- */
+  /*
+   * A named firm starts from its tier's odds and is adjusted by its profile:
+   *   difficulty 1..5 scales P(1st round)          (3 = tier average)
+   *   networking Low/Medium/High scales the networked P(1st round) further
+   * Later stages and networking hours come from the tier.
+   */
+  const DIFFICULTY_MULT = { 1: 1.5, 2: 1.25, 3: 1, 4: 0.75, 5: 0.5 };
+  const NETWORK_MULT = { Low: 0.85, Medium: 1, High: 1.15 };
+
+  function firmOdds(firm, tier) {
+    const dm = DIFFICULTY_MULT[firm.difficulty] || 1;
+    const nm = NETWORK_MULT[firm.network] || 1;
+    const p1Cold = Math.min(1, tier.p1Cold * dm);
+    const p1Net = Math.max(p1Cold, Math.min(1, tier.p1Net * dm * nm));
+    return {
+      name: firm.name,
+      p1Cold,
+      p1Net,
+      pSuperday: tier.pSuperday,
+      pOffer: tier.pOffer,
+      netHours: tier.netHours,
+      difficultyMult: dm,
+      networkMult: nm,
+    };
+  }
+
+  /*
+   * Turn tiers + named firms into the groups the integer program works on.
+   *   Named firms with the same tier, difficulty, networking and must-apply setting are
+   *   interchangeable, so they share one group whose capacity is how many there are
+   *   (c + w <= count, and = count if they are must-apply). This gives exactly the same
+   *   optimum as one 0/1 pair per firm, but avoids a huge symmetric branch-and-bound search.
+   *   The rest of each tier is one group of unnamed firms at the tier's average odds.
+   * Every group remembers its tier so tier minimums count named and unnamed firms together.
+   * With no named firms this returns the tiers unchanged (same results as tier-only mode).
+   */
+  function expandForSolver(tiers, firms) {
+    const groups = [];
+    tiers.forEach((t, i) => {
+      const named = (firms || []).map((f, j) => ({ f, j })).filter((x) => x.f.tierIndex === i);
+      const byProfile = new Map();
+      named.forEach(({ f, j }) => {
+        const key = [f.difficulty, f.network, !!f.mustApply].join("|");
+        if (!byProfile.has(key)) {
+          byProfile.set(key, Object.assign(firmOdds(f, t), {
+            firms: 0, minFirms: 0, tierIndex: i, minApps: t.minApps || 0, kind: "firm",
+            firmIndices: [], mustApply: !!f.mustApply,
+          }));
+        }
+        const gr = byProfile.get(key);
+        gr.firms += 1;
+        if (gr.mustApply) gr.minFirms += 1;
+        gr.firmIndices.push(j);
+        gr.name = gr.firmIndices.length === 1 ? f.name : gr.firmIndices.length + " firms like " + gr.name.replace(/^\d+ firms like /, "");
+      });
+      byProfile.forEach((gr) => groups.push(gr));
+      groups.push(Object.assign({}, t, {
+        name: named.length ? "Other " + t.name + " firms" : t.name,
+        firms: Math.max(0, t.firms - named.length),
+        tierIndex: i, minApps: t.minApps || 0, kind: "tier",
+      }));
+    });
+    return groups;
+  }
+
+  // Map a solved plan back to each named firm: "net", "cold" or "skip".
+  // Firms inside one group are identical, so the first w get networked, the next c cold.
+  function planByFirm(groups, plan) {
+    const out = {};
+    groups.forEach((gr, i) => {
+      if (gr.kind !== "firm") return;
+      let w = plan[i].net, c = plan[i].cold;
+      gr.firmIndices.forEach((j) => {
+        if (w > 0) { out[j] = "net"; w--; } else if (c > 0) { out[j] = "cold"; c--; } else out[j] = "skip";
+      });
+    });
+    return out;
+  }
+
+  // Tier minimums: groups that share a tierIndex share one "at least minApps" constraint.
+  function tierMinimums(groups) {
+    const mins = {};
+    groups.forEach((t, i) => {
+      const k = t.tierIndex === undefined ? i : t.tierIndex;
+      mins[k] = Math.max(mins[k] || 0, t.minApps || 0);
+    });
+    return mins;
+  }
+
   /* ---------- Integer program ---------- */
   /*
-   * Decision variables (integer, >= 0), for each tier i:
+   * Decision variables (integer, >= 0), for each group i (a tier, or one named firm):
    *   c_i = cold applications, w_i = networked applications
    * Maximize   sum_i ( c_i * pCold_i + w_i * pNet_i )                 (expected offers)
    * Subject to sum_i ( c_i * hApp + w_i * (hApp + hNet_i) ) <= H         (hours budget)
-   *            c_i + w_i <= firms_i                                     (firms available)
-   *            c_i + w_i >= minApps_i                                   (your minimums)
+   *            c_i + w_i <= firms_i      (firms available; = 1 for a named firm, so c, w are binary)
+   *            c_i + w_i >= 1 per firm   (named firms you marked "must apply")
+   *            sum over a tier (c + w) >= minApps_tier                  (your minimums)
    */
   function buildModel(tiers, g) {
     const H = g.hoursPerWeek * g.weeks;
     const model = {
       optimize: "expected",
       opType: "max",
+      timeout: 3000, // safety cap (ms) on branch and bound; normal models solve in a few ms
       constraints: { hours: { max: H } },
       variables: {},
       ints: {},
     };
+    const mins = tierMinimums(tiers);
+    Object.keys(mins).forEach((k) => { if (mins[k] > 0) model.constraints["tier_" + k] = { min: mins[k] }; });
     tiers.forEach((t, i) => {
       const f = funnel(t);
       const firmKey = "firms_" + i;
+      const tierKey = "tier_" + (t.tierIndex === undefined ? i : t.tierIndex);
       model.constraints[firmKey] = { max: t.firms };
-      if (t.minApps > 0) model.constraints[firmKey].min = t.minApps;
-      model.variables["c_" + i] = { expected: f.cold, hours: g.hoursPerApp, [firmKey]: 1 };
-      model.variables["w_" + i] = { expected: f.net, hours: g.hoursPerApp + t.netHours, [firmKey]: 1 };
+      const minFirms = t.minFirms !== undefined ? t.minFirms : t.mustApply ? 1 : 0;
+      if (minFirms > 0) model.constraints[firmKey].min = minFirms;
+      model.variables["c_" + i] = { expected: f.cold, hours: g.hoursPerApp, [firmKey]: 1, [tierKey]: 1 };
+      model.variables["w_" + i] = { expected: f.net, hours: g.hoursPerApp + t.netHours, [firmKey]: 1, [tierKey]: 1 };
       model.ints["c_" + i] = 1;
       model.ints["w_" + i] = 1;
     });
@@ -185,9 +281,16 @@
   // Brute force over every integer plan. Only for tiny test cases (used to verify the solver).
   function bruteForce(tiers, g) {
     const H = g.hoursPerWeek * g.weeks;
+    const mins = tierMinimums(tiers);
     let best = null;
     function rec(i, plan) {
       if (i === tiers.length) {
+        const counts = {};
+        plan.forEach((p, j) => {
+          const k = tiers[j].tierIndex === undefined ? j : tiers[j].tierIndex;
+          counts[k] = (counts[k] || 0) + p.cold + p.net;
+        });
+        if (Object.keys(mins).some((k) => (counts[k] || 0) < mins[k])) return;
         const s = summarizePlan(plan, tiers, g, H);
         if (s.hoursUsed <= H + 1e-9 && (!best || s.expected > best.expected + 1e-12)) best = s;
         return;
@@ -195,7 +298,8 @@
       const t = tiers[i];
       for (let c = 0; c <= t.firms; c++) {
         for (let w = 0; c + w <= t.firms; w++) {
-          if (c + w < (t.minApps || 0)) continue;
+          const minFirms = t.minFirms !== undefined ? t.minFirms : t.mustApply ? 1 : 0;
+          if (c + w < minFirms) continue;
           rec(i + 1, plan.concat([{ cold: c, net: w }]));
         }
       }
@@ -226,7 +330,8 @@
 
   return {
     binomPMF, binomCDF, binomStats, probAtLeastOne, appsNeeded,
-    funnel, pipelineAtLeastOne, pipelineDistribution, planToProbs,
+    funnel, firmOdds, expandForSolver, planByFirm, DIFFICULTY_MULT, NETWORK_MULT,
+    pipelineAtLeastOne, pipelineDistribution, planToProbs,
     buildModel, solvePlan, summarizePlan, bruteForce, sensitivity,
   };
 });

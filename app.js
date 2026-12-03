@@ -6,7 +6,9 @@
 (function () {
   "use strict";
   const M = window.OfferMath;
-  const STORAGE_KEY = "offerOdds.v1";
+  const STORAGE_KEY = "offerOdds.v2";
+  const OLD_KEY = "offerOdds.v1";
+  const FIRM_DB = window.FIRM_DB || [];
 
   // Probabilities are stored in percent here (what the user types) and converted for the math.
   const DEFAULTS = {
@@ -17,7 +19,10 @@
       { name: "Middle Market", firms: 20, p1Cold: 8, p1Net: 25, pSuperday: 45, pOffer: 35, netHours: 4, minApps: 0 },
       { name: "Regional Boutique", firms: 25, p1Cold: 12, p1Net: 30, pSuperday: 50, pOffer: 40, netHours: 3, minApps: 0 },
     ],
+    firms: [], // named target firms: { name, tier (tier name), difficulty 1-5, network, mustApply, note, custom }
   };
+  const DIFFICULTY_LABELS = { 1: "1 · Easier", 2: "2 · Somewhat easier", 3: "3 · Tier average", 4: "4 · Harder", 5: "5 · Much harder" };
+  const NETWORK_LEVELS = ["Low", "Medium", "High"];
 
   const TIER_FIELDS = [
     { key: "name", type: "text" },
@@ -36,10 +41,14 @@
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function load() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      // v1 saves (tiers only) still load, with an empty firm list
+      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(OLD_KEY);
       if (raw) {
         const s = JSON.parse(raw);
-        if (s && s.g && Array.isArray(s.tiers) && s.tiers.length) return s;
+        if (s && s.g && Array.isArray(s.tiers) && s.tiers.length) {
+          if (!Array.isArray(s.firms)) s.firms = [];
+          return s;
+        }
       }
     } catch (e) { /* storage unavailable: use defaults */ }
     return clone(DEFAULTS);
@@ -69,6 +78,18 @@
       minApps: Math.max(0, Math.round(num(t.minApps, 0))),
     }));
   }
+  // Named firms for math.js: tier name -> tier index (firms whose tier no longer exists are left out)
+  function mathFirms() {
+    return state.firms
+      .map((f) => ({
+        name: f.name,
+        tierIndex: state.tiers.findIndex((t) => t.name === f.tier),
+        difficulty: clamp(Math.round(num(f.difficulty, 3)), 1, 5),
+        network: NETWORK_LEVELS.includes(f.network) ? f.network : "Medium",
+        mustApply: !!f.mustApply,
+      }));
+  }
+
   function mathGlobals() {
     return {
       hoursPerWeek: Math.max(0, num(state.g.hoursPerWeek, 0)),
@@ -99,6 +120,10 @@
         input.value = t[f.key];
         input.setAttribute("aria-label", f.key + " for tier " + (i + 1));
         input.addEventListener("input", () => {
+          if (f.key === "name") {
+            const old = state.tiers[i].name;
+            state.firms.forEach((fm) => { if (fm.tier === old) fm.tier = input.value; });
+          }
           state.tiers[i][f.key] = f.type === "text" ? input.value : input.value === "" ? "" : +input.value;
           scheduleUpdate(f.key === "name");
         });
@@ -112,8 +137,13 @@
       del.textContent = "×";
       del.disabled = state.tiers.length <= 1;
       del.addEventListener("click", () => {
+        const removed = state.tiers[i].name;
+        const before = state.firms.length;
+        state.firms = state.firms.filter((fm) => fm.tier !== removed);
         state.tiers.splice(i, 1);
         renderTierTable();
+        renderFirmTable();
+        if (before !== state.firms.length) setFirmMsg(`Removed ${before - state.firms.length} firm(s) that were in the "${removed}" tier.`);
         update(true);
       });
       tdDel.appendChild(del);
@@ -123,11 +153,84 @@
   }
 
   function renderTierSelects() {
-    ["funnel-tier", "odds-tier"].forEach((id) => {
-      const sel = $(id);
-      const prev = sel.value;
-      sel.innerHTML = state.tiers.map((t, i) => `<option value="${i}">${esc(t.name || "Tier " + (i + 1))}</option>`).join("");
-      if (prev !== "" && +prev < state.tiers.length) sel.value = prev;
+    const tierOpts = (prefix) => state.tiers.map((t, i) => `<option value="${prefix}${i}">${esc(t.name || "Tier " + (i + 1))}</option>`).join("");
+    const odds = $("odds-tier"), prevOdds = odds.value;
+    odds.innerHTML = tierOpts("");
+    if (prevOdds !== "" && +prevOdds < state.tiers.length) odds.value = prevOdds;
+
+    const fun = $("funnel-tier"), prevFun = fun.value;
+    let html = `<optgroup label="Tiers">${tierOpts("t:")}</optgroup>`;
+    if (state.firms.length) html += `<optgroup label="Your firms">` + state.firms.map((f, j) => `<option value="f:${j}">${esc(f.name)}</option>`).join("") + `</optgroup>`;
+    fun.innerHTML = html;
+    if ([...fun.options].some((o) => o.value === prevFun)) fun.value = prevFun;
+  }
+
+  /* ---------- Target firms ---------- */
+  function setFirmMsg(text) { $("firm-msg").textContent = text || ""; }
+
+  function renderFirmDatalist() {
+    $("firm-db").innerHTML = FIRM_DB.map((f) => `<option value="${esc(f.name)}">${esc(f.tier)} · difficulty ${f.difficulty}/5</option>`).join("");
+    $("firm-search").placeholder = `Search ${FIRM_DB.length} banks, e.g. Goldman Sachs, or type any firm`;
+  }
+
+  function defaultTierName(preferred) {
+    if (state.tiers.some((t) => t.name === preferred)) return preferred;
+    const mm = state.tiers.find((t) => /middle/i.test(t.name));
+    return (mm || state.tiers[0]).name;
+  }
+
+  // Add a firm by name: built-in profile if we know it, otherwise a custom firm at tier average
+  function addFirm(rawName) {
+    const name = String(rawName || "").trim();
+    if (!name) return false;
+    if (state.firms.some((f) => f.name.toLowerCase() === name.toLowerCase())) { setFirmMsg(`${name} is already on your list.`); return false; }
+    const known = FIRM_DB.find((f) => f.name.toLowerCase() === name.toLowerCase());
+    if (known) {
+      const tier = defaultTierName(known.tier);
+      state.firms.push({ name: known.name, tier, difficulty: known.difficulty, network: known.network, mustApply: false, note: known.note, custom: false });
+      setFirmMsg(tier === known.tier ? `Added ${known.name}.` : `Added ${known.name}. Its usual tier "${known.tier}" isn't in your tier table, so it was put in "${tier}".`);
+    } else {
+      const tier = defaultTierName("Middle Market");
+      state.firms.push({ name, tier, difficulty: 3, network: "Medium", mustApply: false, note: "Custom firm: set its tier and difficulty.", custom: true });
+      setFirmMsg(`${name} isn't in the built-in list, so it was added as a custom firm at "${tier}" average odds. Adjust its tier and difficulty.`);
+    }
+    return true;
+  }
+
+  function renderFirmTable() {
+    const table = $("firm-table");
+    if (!state.firms.length) {
+      table.innerHTML = `<tr><td class="firm-empty">No firms yet. Until you add some, the model uses the tier averages above.</td></tr>`;
+      return;
+    }
+    const tierOptions = (cur) => state.tiers.map((t) => `<option ${t.name === cur ? "selected" : ""}>${esc(t.name)}</option>`).join("") +
+      (state.tiers.some((t) => t.name === cur) ? "" : `<option selected value="">(pick a tier)</option>`);
+    let html = `<tr><th>Firm</th><th>Tier</th><th title="1 = easier than the tier average, 3 = tier average, 5 = much harder">Difficulty</th><th title="How much networking raises your odds at this firm">Networking matters</th><th title="Force the optimizer to include this firm">Must apply</th><th>P(offer) cold</th><th>P(offer) networked</th><th>Optimal plan</th><th></th></tr>`;
+    state.firms.forEach((f, j) => {
+      html += `<tr data-j="${j}">
+        <td><span class="firm-name">${esc(f.name)}</span>${f.custom ? `<span class="tag-custom">custom</span>` : ""}<span class="firm-note">${esc(f.note || "")}</span></td>
+        <td><select data-k="tier" aria-label="Tier for ${esc(f.name)}">${tierOptions(f.tier)}</select></td>
+        <td><select data-k="difficulty" aria-label="Difficulty for ${esc(f.name)}">${[1, 2, 3, 4, 5].map((d) => `<option value="${d}" ${+f.difficulty === d ? "selected" : ""}>${DIFFICULTY_LABELS[d]}</option>`).join("")}</select></td>
+        <td><select data-k="network" aria-label="Networking importance for ${esc(f.name)}">${NETWORK_LEVELS.map((n) => `<option ${f.network === n ? "selected" : ""}>${n}</option>`).join("")}</select></td>
+        <td style="text-align:center"><input type="checkbox" data-k="mustApply" ${f.mustApply ? "checked" : ""} aria-label="Must apply to ${esc(f.name)}" /></td>
+        <td id="firm-pc-${j}">--</td><td id="firm-pn-${j}">--</td><td id="firm-dec-${j}">--</td>
+        <td><button class="icon-btn" data-del="${j}" title="Remove firm">×</button></td>
+      </tr>`;
+    });
+    table.innerHTML = html;
+  }
+
+  // Fill in the read-only odds and the optimizer's decision for each firm
+  function renderFirmOutputs(tiers, firms, decisions) {
+    firms.forEach((f, j) => {
+      const pc = $("firm-pc-" + j), pn = $("firm-pn-" + j), dec = $("firm-dec-" + j);
+      if (!pc) return;
+      if (f.tierIndex < 0) { pc.textContent = pn.textContent = "--"; dec.innerHTML = `<span class="decision skip">Pick a tier</span>`; return; }
+      const fo = M.funnel(M.firmOdds(f, tiers[f.tierIndex]));
+      pc.textContent = pct(fo.cold, 2);
+      pn.textContent = pct(fo.net, 2);
+      const d = decisions ? decisions[j] : null;
+      dec.innerHTML = !d ? "--" : d === "net" ? `<span class="decision net">Network + apply</span>` : d === "cold" ? `<span class="decision cold">Apply cold</span>` : `<span class="decision skip">Skip</span>`;
     });
   }
 
@@ -210,9 +313,22 @@
   }
 
   /* ---------- 1. Funnel ---------- */
-  function renderFunnel(tiers) {
-    const i = +$("funnel-tier").value || 0;
-    const t = tiers[i];
+  function renderFunnel(tiers, firms) {
+    const sel = $("funnel-tier").value || "t:0";
+    let t, subject, adjust = "";
+    if (sel.startsWith("f:") && firms[+sel.slice(2)] && firms[+sel.slice(2)].tierIndex >= 0) {
+      const fm = firms[+sel.slice(2)], base = tiers[fm.tierIndex];
+      t = M.firmOdds(fm, base);
+      subject = `${esc(fm.name)}`;
+      adjust = `${fm.name} (${base.name}, difficulty ${fm.difficulty}/5, networking matters: ${fm.network}). ` +
+        `P(1st round) cold = tier ${pct(base.p1Cold)} × ${t.difficultyMult} difficulty = ${pct(t.p1Cold)}. ` +
+        `P(1st round) networked = tier ${pct(base.p1Net)} × ${t.difficultyMult} × ${t.networkMult} networking = ${pct(t.p1Net)}. ` +
+        `Later stages use the ${base.name} tier's numbers. These adjustments are estimates.`;
+    } else {
+      t = tiers[+String(sel).replace("t:", "") || 0] || tiers[0];
+      subject = `${esc(t.name)} firms`;
+    }
+    $("funnel-adjust").textContent = adjust;
     const f = M.funnel(t);
     const labels = ["Apply", "First round", "Superday", "Offer"];
     const conds = ["", "P(1st round)", "P(superday | 1st round)", "P(offer | superday)"];
@@ -231,7 +347,7 @@
 
     const mult = f.cold > 0 ? f.net / f.cold : null;
     $("funnel-callout").innerHTML = mult
-      ? `At <strong>${esc(t.name)}</strong> firms, networking multiplies your odds per application by <strong>${fmt(mult, 1)}x</strong>, but it costs <strong>${fmt(t.netHours, 1)} extra hours</strong> per firm. The optimizer decides whether that trade is worth it.`
+      ? `At <strong>${subject}</strong>, networking multiplies your odds per application by <strong>${fmt(mult, 1)}x</strong>, but it costs <strong>${fmt(t.netHours, 1)} extra hours</strong>. The optimizer decides whether that trade is worth it.`
       : "";
 
     charts.funnel.data.labels = tiers.map((x) => x.name);
@@ -271,49 +387,109 @@
   }
 
   /* ---------- 3. Optimizer ---------- */
-  function renderFormulation(tiers, g) {
+  function renderFormulation(tiers, firms, groups, g) {
     const H = g.hoursPerWeek * g.weeks;
     const sub = (i) => `<sub>${i + 1}</sub>`;
-    const varsList = tiers.map((t, i) => `${esc(t.name)}: c${sub(i)} = cold apps, w${sub(i)} = networked apps`).join("<br>");
-    const obj = tiers.map((t, i) => { const f = M.funnel(t); return `${f.cold.toFixed(4)} c${sub(i)} + ${f.net.toFixed(4)} w${sub(i)}`; }).join(" + ");
-    const hrs = tiers.map((t, i) => `${fmt(g.hoursPerApp, 1)} c${sub(i)} + ${fmt(g.hoursPerApp + t.netHours, 1)} w${sub(i)}`).join(" + ");
-    const firms = tiers.map((t, i) => `c${sub(i)} + w${sub(i)} ≤ ${t.firms}` + (t.minApps > 0 ? ` and ≥ ${t.minApps}` : "") + ` (${esc(t.name)})`).join("<br>");
+    const named = firms.filter((f) => f.tierIndex >= 0);
+    if (!named.length) {
+      // Tier-only model, written out in full
+      const varsList = tiers.map((t, i) => `${esc(t.name)}: c${sub(i)} = cold apps, w${sub(i)} = networked apps`).join("<br>");
+      const obj = tiers.map((t, i) => { const f = M.funnel(t); return `${f.cold.toFixed(4)} c${sub(i)} + ${f.net.toFixed(4)} w${sub(i)}`; }).join(" + ");
+      const hrs = tiers.map((t, i) => `${fmt(g.hoursPerApp, 1)} c${sub(i)} + ${fmt(g.hoursPerApp + t.netHours, 1)} w${sub(i)}`).join(" + ");
+      const lims = tiers.map((t, i) => `c${sub(i)} + w${sub(i)} ≤ ${t.firms}` + (t.minApps > 0 ? ` and ≥ ${t.minApps}` : "") + ` (${esc(t.name)})`).join("<br>");
+      $("formulation").innerHTML = `
+        <span class="lbl">Decision variables (integers)</span><p>${varsList}</p>
+        <span class="lbl">Objective: maximize expected offers</span><p><code>Max ${obj}</code></p>
+        <span class="lbl">Hours budget (${fmt(g.hoursPerWeek, 1)} hrs/week × ${g.weeks} weeks)</span><p><code>${hrs} ≤ ${fmt(H, 1)}</code></p>
+        <span class="lbl">Firms available and your minimums</span><p><code>${lims}</code></p>
+        <span class="lbl">Non-negativity and integrality</span><p><code>all c, w ≥ 0 and integer</code></p>`;
+      return;
+    }
+    // With named firms: general form plus the numbers that matter
+    const rest = tiers.map((t, i) => {
+      const left = groups.find((gr) => gr.kind === "tier" && gr.tierIndex === i);
+      return `c<sub>t</sub> + w<sub>t</sub> ≤ ${left ? left.firms : 0} other firms (${esc(t.name)})`;
+    }).join("<br>");
+    const mins = tiers.map((t) => (t.minApps > 0 ? `all ${esc(t.name)} apps ≥ ${t.minApps}` : null)).filter(Boolean);
+    const must = named.filter((f) => f.mustApply).map((f) => `x + y = 1 (${esc(f.name)})`);
+    const nFirmVars = 2 * named.length, nTierVars = 2 * tiers.length;
+    const nSolverGroups = groups.filter((gr) => gr.kind === "firm").length;
     $("formulation").innerHTML = `
-      <span class="lbl">Decision variables (integers)</span><p>${varsList}</p>
-      <span class="lbl">Objective: maximize expected offers</span><p><code>Max ${obj}</code></p>
-      <span class="lbl">Hours budget (${fmt(g.hoursPerWeek, 1)} hrs/week × ${g.weeks} weeks)</span><p><code>${hrs} ≤ ${fmt(H, 1)}</code></p>
-      <span class="lbl">Firms available and your minimums</span><p><code>${firms}</code></p>
-      <span class="lbl">Non-negativity and integrality</span><p><code>all c, w ≥ 0 and integer</code></p>`;
+      <span class="lbl">Decision variables</span>
+      <p>For each tier t: c<sub>t</sub>, w<sub>t</sub> = cold / networked apps to its <em>unnamed</em> firms (integers ≥ 0).<br>
+      For each of your ${named.length} named firms f: x<sub>f</sub> = 1 if you apply cold, y<sub>f</sub> = 1 if you network and apply (binary 0/1).</p>
+      <span class="lbl">Objective: maximize expected offers</span>
+      <p><code>Max Σ<sub>t</sub> (pCold<sub>t</sub> c<sub>t</sub> + pNet<sub>t</sub> w<sub>t</sub>) + Σ<sub>f</sub> (pCold<sub>f</sub> x<sub>f</sub> + pNet<sub>f</sub> y<sub>f</sub>)</code></p>
+      <span class="lbl">Hours budget (${fmt(g.hoursPerWeek, 1)} hrs/week × ${g.weeks} weeks)</span>
+      <p><code>Σ<sub>t</sub> (${fmt(g.hoursPerApp, 1)} c<sub>t</sub> + (${fmt(g.hoursPerApp, 1)} + net hrs<sub>t</sub>) w<sub>t</sub>) + Σ<sub>f</sub> (${fmt(g.hoursPerApp, 1)} x<sub>f</sub> + (${fmt(g.hoursPerApp, 1)} + net hrs<sub>f</sub>) y<sub>f</sub>) ≤ ${fmt(H, 1)}</code></p>
+      <span class="lbl">One application per named firm</span>
+      <p><code>x<sub>f</sub> + y<sub>f</sub> ≤ 1 for every named firm${must.length ? "<br>" + must.join("<br>") : ""}</code></p>
+      <span class="lbl">Unnamed firms left in each tier</span><p><code>${rest}</code></p>
+      ${mins.length ? `<span class="lbl">Your tier minimums (named + unnamed)</span><p><code>${mins.join("<br>")}</code></p>` : ""}
+      <span class="lbl">Integrality</span><p><code>c, w integer ≥ 0; x, y ∈ {0, 1}</code></p>
+      <p class="note">${nFirmVars} binary + ${nTierVars} integer variables. Firms with identical profiles are interchangeable, so the solver treats them as ${nSolverGroups} groups instead of ${named.length} separate firms: same optimum, much faster.</p>`;
   }
 
-  function renderOptimizer(tiers, g, sol) {
-    renderFormulation(tiers, g);
+  function renderOptimizer(tiers, firms, groups, g, sol) {
+    renderFormulation(tiers, firms, groups, g);
     const table = $("plan-table");
     if (!sol.feasible) {
-      table.innerHTML = "<tr><td>No feasible plan. Your minimum applications need more hours than your budget, or exceed the firms available.</td></tr>";
+      table.innerHTML = "<tr><td>No feasible plan. Your minimum applications or must-apply firms need more hours than your budget, or exceed the firms available.</td></tr>";
       $("plan-callout").textContent = "";
       charts.plan.data.labels = [];
       charts.plan.data.datasets[0].data = [];
       charts.plan.update();
       return;
     }
-    let rows = `<tr><th>Tier</th><th>Cold</th><th>Networked</th><th>Total apps</th><th>Hours</th><th>E[offers]</th></tr>`;
+    const decisions = M.planByFirm(groups, sol.plan);
+    let rows = `<tr><th>Tier / firm</th><th>Cold</th><th>Networked</th><th>Total apps</th><th>Hours</th><th>E[offers]</th></tr>`;
+    const line = (label, c, w, hours, e, cls, tdCls) =>
+      `<tr class="${cls || ""}"><td class="${tdCls || ""}">${label}</td><td>${c}</td><td>${w}</td><td>${c + w}</td><td>${fmt(hours, 1)}</td><td>${fmt(e, 3)}</td></tr>`;
     tiers.forEach((t, i) => {
-      const f = M.funnel(t), pl = sol.plan[i];
-      const hours = pl.cold * g.hoursPerApp + pl.net * (g.hoursPerApp + t.netHours);
-      const e = pl.cold * f.cold + pl.net * f.net;
-      rows += `<tr><td>${esc(t.name)}</td><td>${pl.cold}</td><td>${pl.net}</td><td>${pl.cold + pl.net}</td><td>${fmt(hours, 1)}</td><td>${fmt(e, 3)}</td></tr>`;
+      // Tier subtotal over every group in this tier
+      let c = 0, w = 0, hrs = 0, e = 0;
+      const detail = [];
+      groups.forEach((gr, k) => {
+        if (gr.tierIndex !== i) return;
+        const pl = sol.plan[k], f = M.funnel(gr);
+        c += pl.cold; w += pl.net;
+        hrs += pl.cold * g.hoursPerApp + pl.net * (g.hoursPerApp + gr.netHours);
+        e += pl.cold * f.cold + pl.net * f.net;
+      });
+      const namedHere = firms.map((f, j) => ({ f, j })).filter((x) => x.f.tierIndex === i);
+      if (!namedHere.length) { rows += line(esc(t.name), c, w, hrs, e); return; }
+      rows += line(esc(t.name), c, w, hrs, e, "tier-row");
+      namedHere.forEach(({ f, j }) => {
+        const fo = M.funnel(M.firmOdds(f, t)), d = decisions[j];
+        const fc = d === "cold" ? 1 : 0, fw = d === "net" ? 1 : 0;
+        detail.push(line(`${esc(f.name)} <span class="decision ${d}">${d === "net" ? "Network + apply" : d === "cold" ? "Apply cold" : "Skip"}</span>`,
+          fc, fw, fc * g.hoursPerApp + fw * (g.hoursPerApp + t.netHours), fc * fo.cold + fw * fo.net, "", "indent"));
+      });
+      const restK = groups.findIndex((gr) => gr.kind === "tier" && gr.tierIndex === i);
+      if (restK >= 0) {
+        const pl = sol.plan[restK], f = M.funnel(groups[restK]);
+        detail.push(line(`Other ${esc(t.name)} firms (${groups[restK].firms} available)`, pl.cold, pl.net,
+          pl.cold * g.hoursPerApp + pl.net * (g.hoursPerApp + t.netHours), pl.cold * f.cold + pl.net * f.net, "", "indent"));
+      }
+      rows += detail.join("");
     });
     const nNet = sol.plan.reduce((a, p) => a + p.net, 0);
     rows += `<tr class="total"><td>Total</td><td>${sol.totalApps - nNet}</td><td>${nNet}</td><td>${sol.totalApps}</td><td>${fmt(sol.hoursUsed, 1)}</td><td>${fmt(sol.expected, 3)}</td></tr>`;
     table.innerHTML = rows;
 
-    // Explain the result with the best "expected offers per hour" option
+    // Explain the result with the best "expected offers per hour" options (named firms individually)
     const options = [];
     tiers.forEach((t, i) => {
       const f = M.funnel(t);
-      options.push({ label: `cold applications to ${t.name}`, rate: f.cold / g.hoursPerApp });
-      options.push({ label: `networked applications to ${t.name}`, rate: f.net / (g.hoursPerApp + t.netHours) });
+      const label = firms.some((x) => x.tierIndex === i) ? `other ${t.name} firms` : `${t.name} firms`;
+      options.push({ label: `cold applications to ${label}`, rate: f.cold / g.hoursPerApp });
+      options.push({ label: `networked applications to ${label}`, rate: f.net / (g.hoursPerApp + t.netHours) });
+    });
+    firms.forEach((fm) => {
+      if (fm.tierIndex < 0) return;
+      const t = tiers[fm.tierIndex], f = M.funnel(M.firmOdds(fm, t));
+      options.push({ label: `a cold application to ${fm.name}`, rate: f.cold / g.hoursPerApp });
+      options.push({ label: `networking with ${fm.name}`, rate: f.net / (g.hoursPerApp + t.netHours) });
     });
     options.sort((a, b) => b.rate - a.rate);
     $("plan-callout").innerHTML = `The best use of an hour is <strong>${esc(options[0].label)}</strong> at ${options[0].rate.toFixed(4)} expected offers per hour, followed by ${esc(options[1].label)} (${options[1].rate.toFixed(4)}). The optimizer trades these per-hour returns off against the firm limits and your minimums to fill the hours budget. This plan gives a <strong>${pct(sol.pAtLeastOne)}</strong> chance of at least one offer.`;
@@ -324,6 +500,7 @@
     charts.plan.data.datasets[0].data = ks.map((k) => sol.distribution[k] || 0);
     charts.plan.data.datasets[0].backgroundColor = ks.map((k) => (k === 0 ? GRAY : NAVY));
     charts.plan.update();
+    return decisions;
   }
 
   /* ---------- 4. Sensitivity ---------- */
@@ -386,13 +563,17 @@
     if (namesChanged) renderTierSelects();
     save();
     const tiers = mathTiers();
+    const firms = mathFirms();
     const g = mathGlobals();
-    const sol = M.solvePlan(tiers, g);
+    // Named firms on top of tiers: each firm is its own 0/1 choice, the rest of each tier stays grouped
+    const groups = M.expandForSolver(tiers, firms);
+    const sol = M.solvePlan(groups, g);
     renderKpis(sol, g);
-    renderFunnel(tiers);
+    renderFunnel(tiers, firms);
     renderOdds(tiers, g);
-    renderOptimizer(tiers, g, sol);
-    renderSensitivity(tiers, g);
+    const decisions = renderOptimizer(tiers, firms, groups, g, sol);
+    renderFirmOutputs(tiers, firms, decisions);
+    renderSensitivity(groups, g);
   }
 
   /* ---------- Events ---------- */
@@ -409,9 +590,51 @@
       update(true);
     });
     $("btn-reset").addEventListener("click", () => {
+      const firms = state.firms; // keep your firm list; reset only the assumptions
       state = clone(DEFAULTS);
+      state.firms = firms.map((f) => Object.assign(f, { tier: defaultTierName(f.tier) }));
       renderGlobals();
       renderTierTable();
+      renderFirmTable();
+      update(true);
+    });
+
+    // Target firms
+    const doAdd = () => {
+      if (addFirm($("firm-search").value)) {
+        $("firm-search").value = "";
+        renderFirmTable();
+        update(true);
+      }
+    };
+    $("btn-add-firm").addEventListener("click", doAdd);
+    $("firm-search").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doAdd(); } });
+    $("btn-add-bb").addEventListener("click", () => {
+      const before = state.firms.length;
+      FIRM_DB.filter((f) => f.tier === "Bulge Bracket" && !state.firms.some((x) => x.name === f.name)).forEach((f) => addFirm(f.name));
+      setFirmMsg(`Added ${state.firms.length - before} bulge bracket firm(s).`);
+      renderFirmTable();
+      update(true);
+    });
+    $("btn-clear-firms").addEventListener("click", () => {
+      state.firms = [];
+      setFirmMsg("Cleared your firm list.");
+      renderFirmTable();
+      update(true);
+    });
+    $("firm-table").addEventListener("change", (e) => {
+      const tr = e.target.closest("tr[data-j]"), k = e.target.dataset.k;
+      if (!tr || !k) return;
+      const f = state.firms[+tr.dataset.j];
+      f[k] = k === "mustApply" ? e.target.checked : k === "difficulty" ? +e.target.value : e.target.value;
+      update(false);
+    });
+    $("firm-table").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-del]");
+      if (!btn) return;
+      const [gone] = state.firms.splice(+btn.dataset.del, 1);
+      setFirmMsg(`Removed ${gone.name}.`);
+      renderFirmTable();
       update(true);
     });
 
@@ -427,6 +650,8 @@
   /* ---------- Start ---------- */
   renderGlobals();
   renderTierTable();
+  renderFirmDatalist();
+  renderFirmTable();
   renderTierSelects();
   makeCharts();
   bindEvents();

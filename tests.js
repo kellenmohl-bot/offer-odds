@@ -85,6 +85,68 @@
     check("IP case A: hand-checked optimum = 0.34 expected offers", a.expected, 0.34, 1e-9);
     check("IP case A: plan = tier 2, 1 cold + 3 networked", a.plan[1].cold === 1 && a.plan[1].net === 3 && a.plan[0].cold + a.plan[0].net === 0 ? 1 : 0, 1, 0);
 
+    // ---------- Specific firms ----------
+    const bb = { name: "BB", firms: 10, p1Cold: 0.05, p1Net: 0.2, pSuperday: 0.4, pOffer: 0.3, netHours: 6, minApps: 0 };
+    const avgFirm = M.firmOdds({ name: "Avg", difficulty: 3, network: "Medium" }, bb);
+    check("Firm: difficulty 3 + Medium networking = tier odds (cold)", M.funnel(avgFirm).cold, M.funnel(bb).cold, 1e-12);
+    check("Firm: difficulty 3 + Medium networking = tier odds (networked)", M.funnel(avgFirm).net, M.funnel(bb).net, 1e-12);
+    const hard = M.firmOdds({ name: "Hard", difficulty: 5, network: "High" }, bb);
+    check("Firm: difficulty 5 halves P(1st round, cold): 0.05 x 0.5", hard.p1Cold, 0.025, 1e-12);
+    check("Firm: difficulty 5 + High: P(1st round, net) = 0.2 x 0.5 x 1.15", hard.p1Net, 0.115, 1e-12);
+
+    // Empty firm list gives the exact same plan as tier-only mode
+    const defTiers = [
+      { name: "Bulge Bracket", firms: 10, p1Cold: 0.05, p1Net: 0.2, pSuperday: 0.4, pOffer: 0.3, netHours: 6, minApps: 5 },
+      { name: "Elite Boutique", firms: 8, p1Cold: 0.04, p1Net: 0.18, pSuperday: 0.35, pOffer: 0.3, netHours: 6, minApps: 0 },
+      { name: "Middle Market", firms: 20, p1Cold: 0.08, p1Net: 0.25, pSuperday: 0.45, pOffer: 0.35, netHours: 4, minApps: 0 },
+      { name: "Regional Boutique", firms: 25, p1Cold: 0.12, p1Net: 0.3, pSuperday: 0.5, pOffer: 0.4, netHours: 3, minApps: 0 },
+    ];
+    const defG = { hoursPerWeek: 8, weeks: 12, hoursPerApp: 1.5 };
+    check("No named firms: same expected offers as tier-only",
+      M.solvePlan(M.expandForSolver(defTiers, []), defG).expected, M.solvePlan(defTiers, defG).expected, 1e-9);
+
+    // Tiers + named firms vs brute force, with a tier minimum and a must-apply firm
+    const fTiers = [
+      { name: "T1", firms: 3, p1Cold: 0.1, p1Net: 0.4, pSuperday: 0.5, pOffer: 0.5, netHours: 3, minApps: 2 },
+      { name: "T2", firms: 3, p1Cold: 0.2, p1Net: 0.5, pSuperday: 0.5, pOffer: 0.4, netHours: 2, minApps: 0 },
+    ];
+    const fFirms = [
+      { name: "Hard T1 firm", tierIndex: 0, difficulty: 5, network: "High", mustApply: true },
+      { name: "Easy T2 firm", tierIndex: 1, difficulty: 1, network: "Medium" },
+    ];
+    const groups = M.expandForSolver(fTiers, fFirms);
+    const fg = { hoursPerWeek: 12, weeks: 1, hoursPerApp: 1 };
+    const fs = M.solvePlan(groups, fg), fb = M.bruteForce(groups, fg);
+    check("Firms case: solver matches brute force (expected offers)", fs.expected, fb.expected, 1e-9);
+    const decisions = M.planByFirm(groups, fs.plan);
+    check("Firms case: every named firm gets exactly one decision (skip/cold/net)",
+      Object.keys(decisions).length, fFirms.length, 0);
+    check("Firms case: must-apply firm gets an application", decisions[0] !== "skip" ? 1 : 0, 1, 0);
+    check("Firms case: tier minimum counts named + unnamed firms (T1 >= 2)",
+      groups.reduce((a, gr, i) => a + (gr.tierIndex === 0 ? fs.plan[i].cold + fs.plan[i].net : 0), 0) >= 2 ? 1 : 0, 1, 0);
+    check("Firms case: named firm uses up one of its tier's firms", groups[1].firms, 2, 0);
+
+    // Identical firms are merged into one group; the optimum must equal one 0/1 pair per firm
+    const twins = [0, 1, 2].map((k) => ({ name: "Twin " + k, tierIndex: 1, difficulty: 2, network: "High" }));
+    const merged = M.expandForSolver(fTiers, twins);
+    const split = [];
+    fTiers.forEach((t, i) => {
+      twins.filter((f) => f.tierIndex === i).forEach((f) => split.push(Object.assign(M.firmOdds(f, t), { firms: 1, tierIndex: i, minApps: t.minApps })));
+      split.push(Object.assign({}, t, { firms: Math.max(0, t.firms - twins.filter((f) => f.tierIndex === i).length), tierIndex: i }));
+    });
+    check("Merged identical firms = one 0/1 pair per firm (brute force)",
+      M.solvePlan(merged, fg).expected, M.bruteForce(split, fg).expected, 1e-9);
+
+    // Full built-in firm list solves (guards against a slow branch-and-bound blow-up)
+    if (typeof FIRM_DB !== "undefined") {
+      const allFirms = FIRM_DB.map((f) => Object.assign({}, f, { tierIndex: defTiers.findIndex((t) => t.name === f.tier) }));
+      const allGroups = M.expandForSolver(defTiers, allFirms);
+      const t0 = Date.now();
+      let ok = true;
+      for (let h = 1; h <= 30; h++) ok = ok && M.solvePlan(allGroups, Object.assign({}, defG, { hoursPerWeek: h })).feasible;
+      check("All " + FIRM_DB.length + " built-in firms: 30 solves finish under 2 s", ok && Date.now() - t0 < 2000 ? 1 : 0, 1, 0);
+    }
+
     return results;
   }
   return { runTests };

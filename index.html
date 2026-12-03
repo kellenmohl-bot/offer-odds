@@ -91,6 +91,27 @@
       </div>
     </section>
 
+    <!-- Target firms -->
+    <section class="card" aria-labelledby="firms-title">
+      <div class="card-head">
+        <h2 id="firms-title">Your target firms <span class="concept">Firm-specific odds</span></h2>
+        <div class="head-actions">
+          <button class="btn ghost" id="btn-add-bb">+ All bulge brackets</button>
+          <button class="btn ghost" id="btn-clear-firms">Clear list</button>
+        </div>
+      </div>
+      <p class="note">Pick a bank from the list or type any firm name. Each firm starts from its tier's odds above and is adjusted by how hard it is and how much networking matters there. <strong>Built-in profiles are rough estimates from general reputation, not real data</strong>: change them to match what you hear from upperclassmen.</p>
+      <div class="firm-add">
+        <input type="text" list="firm-db" id="firm-search" placeholder="Search banks, e.g. Goldman Sachs, or type any firm" autocomplete="off" aria-label="Firm name" />
+        <datalist id="firm-db"></datalist>
+        <button class="btn" id="btn-add-firm">Add firm</button>
+      </div>
+      <p class="firm-msg" id="firm-msg"></p>
+      <div class="table-scroll">
+        <table class="firm-table" id="firm-table"></table>
+      </div>
+    </section>
+
     <!-- Tabs -->
     <nav class="tabs" role="tablist" aria-label="Analysis sections">
       <button role="tab" class="tab active" data-tab="funnel" aria-selected="true">1 &middot; Funnel</button>
@@ -105,7 +126,7 @@
       <div class="card">
         <div class="card-head">
           <h2>Recruiting funnel <span class="concept">Conditional probability</span></h2>
-          <label class="inline">Tier <select id="funnel-tier"></select></label>
+          <label class="inline">Tier or firm <select id="funnel-tier"></select></label>
         </div>
         <p class="note">Each stage only happens if you passed the one before it, so the per-application offer probability is the product of the conditional stage probabilities.</p>
         <div class="funnels">
@@ -120,6 +141,7 @@
             <p class="formula" id="formula-net"></p>
           </div>
         </div>
+        <p class="note" id="funnel-adjust"></p>
         <p class="callout" id="funnel-callout"></p>
       </div>
       <div class="card">
@@ -214,9 +236,18 @@
           <tr><td>Conditional probability (M2D2)</td><td>Funnel: P(offer) = P(1st round) &times; P(superday | 1st round) &times; P(offer | superday)</td></tr>
           <tr><td>Independence (M2D3)</td><td>Applications are treated as independent trials, which lets probabilities multiply</td></tr>
           <tr><td>Binomial distribution (M3D1, M3D2)</td><td>Offer Odds: offers out of n identical applications, P(X &ge; 1) = 1 &minus; (1 &minus; p)<sup>n</sup></td></tr>
-          <tr><td>Integer programming (M1D4)</td><td>Optimizer: how many cold vs. networked applications per tier, within an hours budget</td></tr>
+          <tr><td>Integer programming (M1D4)</td><td>Optimizer: how many cold vs. networked applications per tier, plus a binary (0/1) skip / cold / network choice for each named firm, within an hours budget</td></tr>
           <tr><td>Sensitivity analysis (M1D3, M1D4)</td><td>Sensitivity: re-solving across hour budgets to find the marginal value of time</td></tr>
         </table>
+
+        <h3>Specific firms</h3>
+        <p>Named firms sit on top of the tiers. Each firm starts from its tier's stage probabilities and is adjusted by two ratings:</p>
+        <ul>
+          <li><strong>Difficulty (1 to 5)</strong> scales P(1st round): 1 = &times;1.5, 2 = &times;1.25, 3 = &times;1.0 (tier average), 4 = &times;0.75, 5 = &times;0.5.</li>
+          <li><strong>How much networking matters</strong> scales the networked P(1st round) again: Low &times;0.85, Medium &times;1.0, High &times;1.15 (capped at 100%).</li>
+        </ul>
+        <p>Superday and offer rates and networking hours come from the tier. Each named firm uses up one of its tier's "firms available"; the rest of the tier stays in the model at the tier average. In the integer program every named firm gets binary variables x (apply cold) and y (network and apply) with x + y &le; 1. Firms with identical profiles are interchangeable, so the solver groups them: same optimum, far fewer branches to search.</p>
+        <p><strong>The built-in firm profiles are rough estimates based on general reputation, not data.</strong> No bank publishes interview or offer rates by school. Treat them as a starting point and edit them with what you hear from people who recruited recently.</p>
 
         <h3>Validation</h3>
         <p>The math engine is checked against worked examples from the M3D2 slides (for example, n = 50 and p = 0.2 gives P(X &ge; 5) = 0.9815) and the optimizer is checked against brute-force enumeration of every possible plan on small cases. Open <a href="tests.html">tests.html</a> to run the checks.</p>
@@ -226,13 +257,15 @@
           <li><strong>Independence is optimistic.</strong> A strong candidate tends to do well everywhere and a weak one tends to struggle everywhere, so real outcomes are positively correlated. That means the true P(at least one offer) is lower than the model shows.</li>
           <li><strong>Fixed stage probabilities.</strong> Every application in a tier gets the same odds, and the odds do not improve with practice over the season.</li>
           <li><strong>Expected offers is not the same as P(at least one offer).</strong> The optimizer maximizes expected offers because that keeps the objective linear. A student who only needs one offer might prefer a plan that spreads risk more.</li>
-          <li><strong>Inputs are estimates.</strong> The defaults are placeholders; the output is only as good as the probabilities entered.</li>
+          <li><strong>Inputs are estimates.</strong> The defaults and the firm profiles are placeholders; the output is only as good as the probabilities entered.</li>
+          <li><strong>Firm adjustments are simple multipliers.</strong> Real differences between banks (group, office, class size, timing) are richer than one difficulty score.</li>
         </ul>
 
         <h3>What I would build next</h3>
         <ul>
           <li>Let users weight tiers by how much they value an offer there (a bulge bracket offer may matter more to them than a regional one).</li>
-          <li>Pull real conversion rates from club alumni surveys.</li>
+          <li>Pull real conversion rates from club alumni surveys, and replace the estimated firm profiles with them.</li>
+          <li>Add recruiting timelines per firm so the hours budget can be planned week by week.</li>
           <li>Model correlation between applications to give a more conservative P(at least one offer).</li>
         </ul>
       </div>
@@ -245,6 +278,7 @@
 
   <script src="lib/chart.umd.min.js"></script>
   <script src="lib/solver.global.js"></script>
+  <script src="firms.js"></script>
   <script src="math.js"></script>
   <script src="app.js"></script>
 </body>
