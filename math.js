@@ -3,12 +3,12 @@
  * Pure functions only (no DOM). Works in the browser (window.OfferMath)
  * and in Node (module.exports) so the same code is tested in both places.
  *
- * TO 301 concepts:
- *   funnel()            -> conditional probability (M2D2)
- *   binom*()            -> binomial distribution (M3D1, M3D2)
- *   pipeline*()         -> independence + sum of independent Bernoulli trials (M2D3)
- *   solvePlan()         -> integer programming (M1D4)
- *   sensitivity()       -> what-if analysis by re-solving (M1D3, M1D4 "Solver Table")
+ * Concepts:
+ *   funnel()            -> conditional probability
+ *   binom*()            -> binomial distribution
+ *   pipeline*()         -> independence + sum of independent Bernoulli trials
+ *   solvePlan()         -> integer programming
+ *   sensitivity()       -> what-if analysis by re-solving
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {

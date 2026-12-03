@@ -1,6 +1,6 @@
 /*
  * Offer Odds: validation tests
- * Checks math.js against worked examples from the TO 301 slides (M3D2)
+ * Checks math.js against textbook worked examples
  * and checks the integer program solver against brute-force enumeration.
  */
 (function (root, factory) {
@@ -14,19 +14,19 @@
       results.push({ name, actual, expected, tol, pass });
     }
 
-    // M3D2 slide 6: X ~ Binomial(n = 50, p = 0.2)
-    check("M3D2: P(X = 5), n=50, p=0.2", M.binomPMF(5, 50, 0.2), 0.0295, 0.0005);
-    check("M3D2: P(X <= 5), n=50, p=0.2", M.binomCDF(5, 50, 0.2), 0.0480, 0.0005);
-    check("M3D2: P(X < 5), n=50, p=0.2", M.binomCDF(4, 50, 0.2), 0.0185, 0.0005);
-    check("M3D2: P(X > 5), n=50, p=0.2", 1 - M.binomCDF(5, 50, 0.2), 0.9520, 0.0005);
-    check("M3D2: P(X >= 5), n=50, p=0.2", 1 - M.binomCDF(4, 50, 0.2), 0.9815, 0.0005);
+    // Textbook example: X ~ Binomial(n = 50, p = 0.2)
+    check("Textbook example: P(X = 5), n=50, p=0.2", M.binomPMF(5, 50, 0.2), 0.0295, 0.0005);
+    check("Textbook example: P(X <= 5), n=50, p=0.2", M.binomCDF(5, 50, 0.2), 0.0480, 0.0005);
+    check("Textbook example: P(X < 5), n=50, p=0.2", M.binomCDF(4, 50, 0.2), 0.0185, 0.0005);
+    check("Textbook example: P(X > 5), n=50, p=0.2", 1 - M.binomCDF(5, 50, 0.2), 0.9520, 0.0005);
+    check("Textbook example: P(X >= 5), n=50, p=0.2", 1 - M.binomCDF(4, 50, 0.2), 0.9815, 0.0005);
 
-    // M3D2 baseball example: n = 6 batters, p = 0.25
+    // Textbook baseball example: n = 6 batters, p = 0.25
     const s = M.binomStats(6, 0.25);
-    check("M3D2 baseball: E[X], n=6, p=0.25", s.mean, 1.5, 1e-9);
-    check("M3D2 baseball: SD[X], n=6, p=0.25", s.sd, 1.06, 0.005);
-    check("M3D2 baseball: P(X >= 3)", 1 - M.binomCDF(2, 6, 0.25), 0.17, 0.005);
-    check("M3D2 baseball: P(Y >= 4), n=5, p=0.17", 1 - M.binomCDF(3, 5, 0.17), 0.004, 0.0005);
+    check("Textbook example: E[X], n=6, p=0.25", s.mean, 1.5, 1e-9);
+    check("Textbook example: SD[X], n=6, p=0.25", s.sd, 1.06, 0.005);
+    check("Textbook example: P(X >= 3)", 1 - M.binomCDF(2, 6, 0.25), 0.17, 0.005);
+    check("Textbook example: P(Y >= 4), n=5, p=0.17", 1 - M.binomCDF(3, 5, 0.17), 0.004, 0.0005);
 
     // P(at least one) shortcut matches 1 - P(X = 0)
     check("P(X >= 1) = 1 - P(X = 0), n=20, p=0.03", M.probAtLeastOne(20, 0.03), 1 - M.binomPMF(0, 20, 0.03), 1e-12);

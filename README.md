@@ -2,7 +2,7 @@
 
 An investment banking recruiting pipeline planner. It estimates your odds of landing at least one offer and finds the best way to split limited weekly hours between cold applications and networking across firm tiers.
 
-Built by Kellen Mohl for the TO 301 optional AI project (Ross School of Business, Fall 2026).
+Built by Kellen Mohl.
 
 **Live site:** https://kellenmohl-bot.github.io/offer-odds/
 
@@ -13,14 +13,14 @@ Built by Kellen Mohl for the TO 301 optional AI project (Ross School of Business
 
 The "Dig deeper" tabs explain each piece, and each has a "Show the math" panel with the formulas. The starting odds for each type of bank are under "Advanced" (collapsed by default).
 
-## TO 301 concepts used
+## Concepts used
 | Concept | Where |
 |---|---|
-| Conditional probability (M2D2) | Funnel tab: P(offer) = P(1st round) x P(superday given 1st round) x P(offer given superday) |
-| Independence (M2D3) | Applications treated as independent trials |
-| Binomial distribution (M3D1, M3D2) | Offer Odds tab: P(X >= 1) = 1 - (1 - p)^n, E[X], SD, apps needed for a target |
-| Integer programming (M1D4) | Optimizer tab: integer numbers of cold and networked applications per tier, plus binary skip / cold / network choices for named firms, within an hours budget |
-| Sensitivity analysis (M1D3, M1D4) | Sensitivity tab: re-solves across weekly hour budgets, like Solver Table |
+| Conditional probability | Funnel tab: P(offer) = P(1st round) x P(superday given 1st round) x P(offer given superday) |
+| Independence | Applications treated as independent trials |
+| Binomial distribution | Offer Odds tab: P(X >= 1) = 1 - (1 - p)^n, E[X], SD, apps needed for a target |
+| Integer programming | Optimizer tab: integer numbers of cold and networked applications per tier, plus binary skip / cold / network choices for named firms, within an hours budget |
+| Sensitivity analysis | Sensitivity tab: re-solves across weekly hour budgets, like Solver Table |
 
 ## Specific firms
 Add banks to "Your target firms" by picking from the built-in list (63 banks) or typing any name. Each firm starts from its tier's odds and is adjusted by a difficulty rating (1 to 5) and how much networking matters there. The optimizer then decides for each named firm: skip, apply cold, or network and apply. **The built-in firm profiles are rough estimates based on general reputation, not real data.** Edit them in the app.
@@ -35,7 +35,7 @@ Add banks to "Your target firms" by picking from the built-in list (63 banks) or
 - `lib/`: Chart.js 4.6.2 and javascript-lp-solver 1.2.0, bundled so the site works offline
 
 ## Validation
-`tests.html` checks `math.js` against worked examples from the M3D2 slides (for example, n = 50 and p = 0.2 gives P(X >= 5) = 0.9815) and checks the optimizer against brute-force enumeration of every possible plan on small cases. It also checks the firm adjustments, that named firms never get more than one application, that merging identical firms gives the same optimum, and that the full firm list solves quickly. All tests pass.
+`tests.html` checks `math.js` against textbook worked examples (for example, n = 50 and p = 0.2 gives P(X >= 5) = 0.9815) and checks the optimizer against brute-force enumeration of every possible plan on small cases. It also checks the firm adjustments, that named firms never get more than one application, that merging identical firms gives the same optimum, and that the full firm list solves quickly. All tests pass.
 
 ## Run it
 Double-click `index.html`. No install, no server.

@@ -16,7 +16,6 @@
           <p class="tagline">Plan your investment banking recruiting: where to apply, where to network, and your chances of an offer</p>
         </div>
       </div>
-      <p class="course-tag">TO 301 &middot; Probability + Integer Programming</p>
     </div>
   </header>
 
@@ -138,7 +137,7 @@
       <button role="tab" class="tab" data-tab="odds" aria-selected="false">2 &middot; Odds<small>How many applications you need</small></button>
       <button role="tab" class="tab" data-tab="optimizer" aria-selected="false">3 &middot; Best plan<small>Where to spend your hours</small></button>
       <button role="tab" class="tab" data-tab="sensitivity" aria-selected="false">4 &middot; What if<small>More or fewer hours a week</small></button>
-      <button role="tab" class="tab" data-tab="method" aria-selected="false">5 &middot; How it works<small>Terms, assumptions, course concepts</small></button>
+      <button role="tab" class="tab" data-tab="method" aria-selected="false">5 &middot; How it works<small>Terms, assumptions, the math</small></button>
     </nav>
 
     <!-- 1. Funnel -->
@@ -246,7 +245,7 @@
         </div>
         <details class="math">
           <summary>Show the math</summary>
-          <p>Integer programs have no Solver sensitivity report (M1D4), so this re-solves the model at each weekly hour budget, the same idea as Solver Table.</p>
+          <p>Integer programs have no Solver sensitivity report, so this re-solves the model at each weekly hour budget, the same idea as Solver Table.</p>
         </details>
       </div>
     </section>
@@ -269,14 +268,14 @@
         <h3>The problem</h3>
         <p>Investment banking recruiting is a numbers game played with a limited time budget. Students guess at how many firms to apply to and whether networking is worth the hours. Offer Odds replaces the guess with a probability model and an optimizer.</p>
 
-        <h3>TO 301 concepts used</h3>
+        <h3>The math behind it</h3>
         <table class="concept-table">
           <tr><th>Concept</th><th>Where it shows up</th></tr>
-          <tr><td>Conditional probability (M2D2)</td><td>Funnel: P(offer) = P(1st round) &times; P(superday | 1st round) &times; P(offer | superday)</td></tr>
-          <tr><td>Independence (M2D3)</td><td>Applications are treated as independent trials, which lets probabilities multiply</td></tr>
-          <tr><td>Binomial distribution (M3D1, M3D2)</td><td>Offer Odds: offers out of n identical applications, P(X &ge; 1) = 1 &minus; (1 &minus; p)<sup>n</sup></td></tr>
-          <tr><td>Integer programming (M1D4)</td><td>Optimizer: how many cold vs. networked applications per tier, plus a binary (0/1) skip / cold / network choice for each named firm, within an hours budget</td></tr>
-          <tr><td>Sensitivity analysis (M1D3, M1D4)</td><td>Sensitivity: re-solving across hour budgets to find the marginal value of time</td></tr>
+          <tr><td>Conditional probability</td><td>Funnel: P(offer) = P(1st round) &times; P(superday | 1st round) &times; P(offer | superday)</td></tr>
+          <tr><td>Independence</td><td>Applications are treated as independent trials, which lets probabilities multiply</td></tr>
+          <tr><td>Binomial distribution</td><td>Offer Odds: offers out of n identical applications, P(X &ge; 1) = 1 &minus; (1 &minus; p)<sup>n</sup></td></tr>
+          <tr><td>Integer programming</td><td>Optimizer: how many cold vs. networked applications per tier, plus a binary (0/1) skip / cold / network choice for each named firm, within an hours budget</td></tr>
+          <tr><td>Sensitivity analysis</td><td>Sensitivity: re-solving across hour budgets to find the marginal value of time</td></tr>
         </table>
 
         <h3>Specific firms</h3>
@@ -289,7 +288,7 @@
         <p><strong>The built-in firm profiles are rough estimates based on general reputation, not data.</strong> No bank publishes interview or offer rates by school. Treat them as a starting point and edit them with what you hear from people who recruited recently.</p>
 
         <h3>Validation</h3>
-        <p>The math engine is checked against worked examples from the M3D2 slides (for example, n = 50 and p = 0.2 gives P(X &ge; 5) = 0.9815) and the optimizer is checked against brute-force enumeration of every possible plan on small cases. Open <a href="tests.html">tests.html</a> to run the checks.</p>
+        <p>The math engine is checked against textbook worked examples (for example, n = 50 and p = 0.2 gives P(X &ge; 5) = 0.9815) and the optimizer is checked against brute-force enumeration of every possible plan on small cases. Open <a href="tests.html">tests.html</a> to run the checks.</p>
 
         <h3>Assumptions and limitations</h3>
         <ul>
@@ -312,7 +311,7 @@
   </main>
 
   <footer class="wrap footer">
-    <p>Built by Kellen Mohl for TO 301, Ross School of Business, Fall 2026. Built with Claude.</p>
+    <p>Built by Kellen Mohl.</p>
   </footer>
 
   <script src="lib/chart.umd.min.js"></script>
