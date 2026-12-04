@@ -131,8 +131,8 @@
   function firmOdds(firm, tier) {
     const dm = DIFFICULTY_MULT[firm.difficulty] || 1;
     const nm = NETWORK_MULT[firm.network] || 1;
-    const p1Cold = Math.min(1, tier.p1Cold * dm);
-    const p1Net = Math.max(p1Cold, Math.min(1, tier.p1Net * dm * nm));
+    const p1Cold = Math.min(0.95, tier.p1Cold * dm);
+    const p1Net = Math.max(p1Cold, Math.min(0.95, tier.p1Net * dm * nm));
     return {
       name: firm.name,
       p1Cold,
@@ -155,17 +155,19 @@
    * Every group remembers its tier so tier minimums count named and unnamed firms together.
    * With no named firms this returns the tiers unchanged (same results as tier-only mode).
    */
-  function expandForSolver(tiers, firms) {
+  function expandForSolver(tiers, firms, opts) {
+    const o = opts || {};
     const groups = [];
     tiers.forEach((t, i) => {
+      const minApps = o.ignoreTierMins ? 0 : t.minApps || 0;
       const named = (firms || []).map((f, j) => ({ f, j })).filter((x) => x.f.tierIndex === i);
       const byProfile = new Map();
       named.forEach(({ f, j }) => {
         const key = [f.difficulty, f.network, !!f.mustApply].join("|");
         if (!byProfile.has(key)) {
           byProfile.set(key, Object.assign(firmOdds(f, t), {
-            firms: 0, minFirms: 0, tierIndex: i, minApps: t.minApps || 0, kind: "firm",
-            firmIndices: [], mustApply: !!f.mustApply,
+            firms: 0, minFirms: 0, tierIndex: i, minApps, kind: "firm",
+            firmIndices: [], mustApply: !!f.mustApply, networkOnly: !!o.networkOnly,
           }));
         }
         const gr = byProfile.get(key);
@@ -175,10 +177,11 @@
         gr.name = gr.firmIndices.length === 1 ? f.name : gr.firmIndices.length + " firms like " + gr.name.replace(/^\d+ firms like /, "");
       });
       byProfile.forEach((gr) => groups.push(gr));
+      if (o.namedOnly) return; // universe = the named banks only (no unnamed remainder)
       groups.push(Object.assign({}, t, {
         name: named.length ? "Other " + t.name + " firms" : t.name,
         firms: Math.max(0, t.firms - named.length),
-        tierIndex: i, minApps: t.minApps || 0, kind: "tier",
+        tierIndex: i, minApps, kind: "tier", networkOnly: !!o.networkOnly,
       }));
     });
     return groups;
@@ -237,9 +240,12 @@
       model.constraints[firmKey] = { max: t.firms };
       const minFirms = t.minFirms !== undefined ? t.minFirms : t.mustApply ? 1 : 0;
       if (minFirms > 0) model.constraints[firmKey].min = minFirms;
-      model.variables["c_" + i] = { expected: f.cold, hours: g.hoursPerApp, [firmKey]: 1, [tierKey]: 1 };
+      if (!t.networkOnly) {
+        // Cold applications only exist when the group allows them (network-only mode has none)
+        model.variables["c_" + i] = { expected: f.cold, hours: g.hoursPerApp, [firmKey]: 1, [tierKey]: 1 };
+        model.ints["c_" + i] = 1;
+      }
       model.variables["w_" + i] = { expected: f.net, hours: g.hoursPerApp + t.netHours, [firmKey]: 1, [tierKey]: 1 };
-      model.ints["c_" + i] = 1;
       model.ints["w_" + i] = 1;
     });
     return { model, H };
@@ -296,7 +302,7 @@
         return;
       }
       const t = tiers[i];
-      for (let c = 0; c <= t.firms; c++) {
+      for (let c = 0; c <= (t.networkOnly ? 0 : t.firms); c++) {
         for (let w = 0; c + w <= t.firms; w++) {
           const minFirms = t.minFirms !== undefined ? t.minFirms : t.mustApply ? 1 : 0;
           if (c + w < minFirms) continue;
@@ -306,6 +312,91 @@
     }
     rec(0, []);
     return best || { feasible: false, H };
+  }
+
+  /* ---------- Profile-based prediction (network for every job) ---------- */
+  /*
+   * ROUGH, ILLUSTRATIVE ESTIMATES, not real data. A short "about you" quiz becomes one
+   * multiplier on P(1st round): average applicant = 1.0x. Later stages are unchanged.
+   */
+  const PROFILE_FACTORS = {
+    school: { target: 1.3, semiTarget: 1.0, nonTarget: 0.65 },
+    gpa: { "3.8+": 1.2, "3.5-3.79": 1.0, "3.2-3.49": 0.8, "<3.2": 0.55 },
+    year: { junior: 1.0, sophomore: 0.85, senior: 0.9 },
+    experience: { ibPe: 1.35, finance: 1.15, club: 1.0, none: 0.85 },
+  };
+  const AVERAGE_PROFILE = { school: "semiTarget", gpa: "3.5-3.79", year: "junior", experience: "club" };
+  const PROFILE_MIN = 0.3, PROFILE_MAX = 2.5;
+
+  function profileMultiplier(profile) {
+    const p = Object.assign({}, AVERAGE_PROFILE, profile || {});
+    const factors = {};
+    let m = 1;
+    Object.keys(PROFILE_FACTORS).forEach((k) => {
+      const v = PROFILE_FACTORS[k][p[k]];
+      factors[k] = v === undefined ? 1 : v;
+      m *= factors[k];
+    });
+    return { multiplier: Math.min(PROFILE_MAX, Math.max(PROFILE_MIN, m)), raw: m, factors };
+  }
+
+  // Scale every tier's P(1st round) by the profile multiplier (capped at 95%).
+  function predictTiers(tiers, m) {
+    return tiers.map((t) => Object.assign({}, t, {
+      p1Cold: Math.min(0.95, t.p1Cold * m),
+      p1Net: Math.min(0.95, t.p1Net * m),
+    }));
+  }
+
+  // Default tier odds (decimals) and fixed settings used by the prediction.
+  const DEFAULT_TIERS = [
+    { name: "Bulge Bracket", firms: 10, p1Cold: 0.05, p1Net: 0.20, pSuperday: 0.40, pOffer: 0.30, netHours: 6, minApps: 0 },
+    { name: "Elite Boutique", firms: 8, p1Cold: 0.04, p1Net: 0.18, pSuperday: 0.35, pOffer: 0.30, netHours: 6, minApps: 0 },
+    { name: "Middle Market", firms: 20, p1Cold: 0.08, p1Net: 0.25, pSuperday: 0.45, pOffer: 0.35, netHours: 4, minApps: 0 },
+    { name: "Regional Boutique", firms: 25, p1Cold: 0.12, p1Net: 0.30, pSuperday: 0.50, pOffer: 0.40, netHours: 3, minApps: 0 },
+  ];
+  const DEFAULT_SETTINGS = { weeks: 12, hoursPerApp: 1.5, target: 0.8 };
+
+  /*
+   * The whole prediction in one call.
+   *   banks:   the bank list (e.g. the 63 built-in profiles: name, tier, difficulty, network)
+   *   profile: quiz answers; hoursPerWeek: the only time input
+   *   opts:    { pinned: [names], removed: [names], tiers, settings }
+   * Every chosen bank is networked (no cold applications). The integer program picks
+   * which banks to network with (0/1 per bank) to maximize expected offers within the hours.
+   */
+  function predictPlan(banks, profile, hoursPerWeek, opts) {
+    const o = opts || {};
+    const settings = Object.assign({}, DEFAULT_SETTINGS, o.settings || {});
+    const pm = profileMultiplier(profile);
+    const tiers = predictTiers(o.tiers || DEFAULT_TIERS, pm.multiplier);
+    const pinned = new Set(o.pinned || []), removed = new Set(o.removed || []);
+    const firms = banks
+      .filter((b) => !removed.has(b.name))
+      .map((b) => Object.assign({}, b, { tierIndex: tiers.findIndex((t) => t.name === b.tier), mustApply: pinned.has(b.name) }))
+      .filter((b) => b.tierIndex >= 0);
+    const g = { hoursPerWeek, weeks: settings.weeks, hoursPerApp: settings.hoursPerApp };
+    const groups = expandForSolver(tiers, firms, { networkOnly: true, namedOnly: true, ignoreTierMins: true });
+    const sol = solvePlan(groups, g);
+    const decisions = sol.feasible ? planByFirm(groups, sol.plan) : {};
+    const ranked = firms.map((f, j) => {
+      const t = tiers[f.tierIndex], odds = firmOdds(f, t), pOfferNet = funnel(odds).net;
+      const hours = g.hoursPerApp + t.netHours;
+      return { name: f.name, tier: f.tier, difficulty: f.difficulty, network: f.network, note: f.note,
+        pinned: f.mustApply, chosen: decisions[j] === "net", pOffer: pOfferNet, p1Round: odds.p1Net,
+        hours, offersPerHour: pOfferNet / hours };
+    }).sort((a, b) => b.offersPerHour - a.offersPerHour);
+    return { profile: pm, tiers, groups, firms, g, sol, decisions, ranked,
+      target: settings.target };
+  }
+
+  // Smallest weekly hours (0..maxH) whose plan reaches the target chance of at least one offer.
+  function hoursNeeded(banks, profile, target, opts, maxH) {
+    for (let h = 0; h <= (maxH || 60); h++) {
+      const r = predictPlan(banks, profile, h, opts);
+      if (r.sol.feasible && r.sol.pAtLeastOne >= target) return h;
+    }
+    return null;
   }
 
   /* ---------- Sensitivity (re-solve, like Solver Table) ---------- */
@@ -333,5 +424,7 @@
     funnel, firmOdds, expandForSolver, planByFirm, DIFFICULTY_MULT, NETWORK_MULT,
     pipelineAtLeastOne, pipelineDistribution, planToProbs,
     buildModel, solvePlan, summarizePlan, bruteForce, sensitivity,
+    PROFILE_FACTORS, AVERAGE_PROFILE, profileMultiplier, predictTiers,
+    DEFAULT_TIERS, DEFAULT_SETTINGS, predictPlan, hoursNeeded,
   };
 });

@@ -1,46 +1,34 @@
 # Offer Odds
 
-An investment banking recruiting pipeline planner. It estimates your odds of landing at least one offer and finds the best way to split limited weekly hours between cold applications and networking across firm tiers.
+An investment banking recruiting planner. You answer five quick questions, and the algorithm builds a networking-first bank list with rough estimated odds of landing at least one offer.
 
 Built by Kellen Mohl.
 
-**Live site:** https://kellenmohl-bot.github.io/offer-odds/
+**Live app:** https://offer-odds.lovable.app/
 
-## How to use it
-1. **Set your time:** hours per week, weeks of recruiting, and your goal.
-2. **Pick your target banks** (optional): search the built-in list or type any firm.
-3. **Read your best plan:** a plain-English sentence at the top says where to network, where to apply cold, and your chance of at least one offer.
+These are rough illustrative estimates of where a typical candidate with your profile stands, not a prediction to bank on. No bank publishes its interview or offer rates.
 
-The "Dig deeper" tabs explain each piece, and each has a "Show the math" panel with the formulas. The starting odds for each type of bank are under "Advanced" (collapsed by default).
+## How it works
+1. **About you:** school type, GPA, year, best experience, and hours per week. The first four combine into one profile-strength multiplier. The average applicant is 1.0×, and the multiplier is capped between 0.3× and 2.5×.
+2. **Your target list:** the algorithm picks which of 63 built-in banks to network with and apply to, to maximize expected offers within your hours (12 weeks, 1.5 hours per application plus each bank's networking hours). Every recommended application includes networking. Nothing is cold.
+3. **Adjust it:** pin banks you want to keep, remove ones you don't, and see what's "not this cycle." The What if page shows how more hours or a stronger profile would change your odds.
 
 ## Concepts used
 | Concept | Where |
 |---|---|
-| Conditional probability | Funnel tab: P(offer) = P(1st round) x P(superday given 1st round) x P(offer given superday) |
+| Conditional probability | P(offer) = P(1st round) × P(superday given 1st round) × P(offer given superday) |
 | Independence | Applications treated as independent trials |
-| Binomial distribution | Offer Odds tab: P(X >= 1) = 1 - (1 - p)^n, E[X], SD, apps needed for a target |
-| Integer programming | Optimizer tab: integer numbers of cold and networked applications per tier, plus binary skip / cold / network choices for named firms, within an hours budget |
-| Sensitivity analysis | Sensitivity tab: re-solves across weekly hour budgets, like Solver Table |
-
-## Specific firms
-Add banks to "Your target firms" by picking from the built-in list (63 banks) or typing any name. Each firm starts from its tier's odds and is adjusted by a difficulty rating (1 to 5) and how much networking matters there. The optimizer then decides for each named firm: skip, apply cold, or network and apply. **The built-in firm profiles are rough estimates based on general reputation, not real data.** Edit them in the app.
+| Binomial distribution | P(X ≥ 1) = 1 − (1 − p)^n, E[X], SD, applications needed for a target |
+| Integer programming | 0/1 knapsack per bank (network + apply, or skip) within an hours budget |
+| Sensitivity analysis | What if page re-solves across weekly hour budgets and profile changes |
 
 ## Files
-- `index.html`: the app
-- `style.css`: styling
-- `app.js`: reads inputs, draws tables and charts
-- `math.js`: all math (pure functions, no page code)
-- `firms.js`: built-in firm profiles (data only, estimates)
+- `index.html`: redirects to the live app
+- `math.js`: all math (pure functions). The live app uses this same file.
+- `firms.js`: built-in bank profiles (data only, estimates)
 - `tests.js` + `tests.html`: validation tests (open `tests.html` in a browser)
-- `lib/`: Chart.js 4.6.2 and javascript-lp-solver 1.2.0, bundled so the site works offline
+- `app.js`, `style.css`: the earlier single-page version (kept for reference)
+- `lib/`: Chart.js and javascript-lp-solver, bundled so the tests work offline
 
 ## Validation
-`tests.html` checks `math.js` against textbook worked examples (for example, n = 50 and p = 0.2 gives P(X >= 5) = 0.9815) and checks the optimizer against brute-force enumeration of every possible plan on small cases. It also checks the firm adjustments, that named firms never get more than one application, that merging identical firms gives the same optimum, and that the full firm list solves quickly. All tests pass.
-
-## Run it
-Double-click `index.html`. No install, no server.
-
-## Deploy (GitHub Pages)
-1. Create a public GitHub repo called `offer-odds` and upload every file in this folder (keep the `lib` folder).
-2. In the repo, go to Settings, then Pages. Under "Build and deployment", pick "Deploy from a branch", branch `main`, folder `/ (root)`, and save.
-3. After a minute your site is live at `https://<your-username>.github.io/offer-odds/`.
+`tests.html` runs 50 checks: textbook binomial examples (for example, n = 50 and p = 0.2 gives P(X ≥ 5) = 0.9815), the optimizer against brute-force enumeration on small cases, the profile multiplier and its caps, that network-only plans never contain a cold application, that pinned and removed banks are respected, that a stronger profile gives higher odds, and that the full bank list solves quickly. All tests pass.

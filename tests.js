@@ -147,6 +147,48 @@
       check("All " + FIRM_DB.length + " built-in firms: 30 solves finish under 2 s", ok && Date.now() - t0 < 2000 ? 1 : 0, 1, 0);
     }
 
+    // ---------- Profile prediction (network for every job) ----------
+    check("Profile: average applicant = 1.0x", M.profileMultiplier(M.AVERAGE_PROFILE).multiplier, 1, 1e-12);
+    check("Profile: target + 3.8 + IB internship = 1.3 x 1.2 x 1.35",
+      M.profileMultiplier({ school: "target", gpa: "3.8+", experience: "ibPe" }).multiplier, 1.3 * 1.2 * 1.35, 1e-12);
+    check("Profile: weakest profile is capped at 0.3x",
+      M.profileMultiplier({ school: "nonTarget", gpa: "<3.2", year: "sophomore", experience: "none" }).multiplier, 0.3, 1e-12);
+    check("Profile: P(1st round) never above 95%", M.predictTiers([{ p1Cold: 0.5, p1Net: 0.6 }], 2.5)[0].p1Net, 0.95, 1e-12);
+
+    // Network-only knapsack vs brute force on a small case (named banks only)
+    const nFirms = [
+      { name: "A", tierIndex: 0, difficulty: 5, network: "High" },
+      { name: "B", tierIndex: 0, difficulty: 3, network: "Medium" },
+      { name: "C", tierIndex: 1, difficulty: 2, network: "High" },
+      { name: "D", tierIndex: 1, difficulty: 2, network: "High" },
+      { name: "E", tierIndex: 1, difficulty: 1, network: "Low", mustApply: true },
+    ];
+    const nGroups = M.expandForSolver(fTiers, nFirms, { networkOnly: true, namedOnly: true, ignoreTierMins: true });
+    const ng = { hoursPerWeek: 11, weeks: 1, hoursPerApp: 1 };
+    const ns = M.solvePlan(nGroups, ng);
+    check("Network only: solver matches brute force", ns.expected, M.bruteForce(nGroups, ng).expected, 1e-9);
+    check("Network only: no cold applications in the plan", ns.plan.every((p) => p.cold === 0) ? 1 : 0, 1, 0);
+    check("Network only: no unnamed 'other firms' groups", nGroups.every((gr) => gr.kind === "firm") ? 1 : 0, 1, 0);
+    check("Network only: identical banks C and D merged into one group", nGroups.length, 4, 0);
+    const nd = M.planByFirm(nGroups, ns.plan);
+    check("Network only: pinned bank E is chosen", nd[4] === "net" ? 1 : 0, 1, 0);
+
+    // Full prediction on the built-in bank list
+    if (typeof FIRM_DB !== "undefined") {
+      const avg = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8);
+      check("Predict: every decision is network or skip (never cold)",
+        Object.values(avg.decisions).every((d) => d === "net" || d === "skip") ? 1 : 0, 1, 0);
+      const pinRemove = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8, { pinned: ["Goldman Sachs"], removed: ["Stifel"] });
+      const gs = pinRemove.ranked.find((r) => r.name === "Goldman Sachs");
+      check("Predict: pinned bank is on the list", gs && gs.chosen ? 1 : 0, 1, 0);
+      check("Predict: removed bank is gone", pinRemove.ranked.some((r) => r.name === "Stifel") ? 0 : 1, 1, 0);
+      const strong = M.predictPlan(FIRM_DB, { school: "target", gpa: "3.8+", experience: "ibPe" }, 8);
+      check("Predict: stronger profile gives higher odds", strong.sol.pAtLeastOne > avg.sol.pAtLeastOne ? 1 : 0, 1, 0);
+      const t0 = Date.now();
+      for (let h = 0; h <= 30; h++) M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, h);
+      check("Predict: 31 full predictions finish under 2 s", Date.now() - t0 < 2000 ? 1 : 0, 1, 0);
+    }
+
     return results;
   }
   return { runTests };
