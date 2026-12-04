@@ -9,13 +9,14 @@ Built by Kellen Mohl.
 These are rough illustrative estimates of where a typical candidate with your profile stands, not a prediction to bank on. No bank publishes its interview or offer rates.
 
 ## How it works
-1. **About you:** school type, GPA, year, best experience, and hours per week. The first four combine into one profile-strength multiplier. The average applicant is 1.0×, and the multiplier is capped between 0.3× and 2.5×.
+1. **About you (predict):** school type, GPA, year, best experience, and hours per week. The first four go into a multiple regression (dummy variables, ln of first-round rate) fitted on 1,500 **simulated** candidates. Each answer's multiplier is e^b versus the average applicant (1.0×), and the product is capped between 0.3× and 2.5×.
 2. **Your target list:** the algorithm picks which of 63 built-in banks to network with and apply to, to maximize expected offers within your hours (12 weeks, 1.5 hours per application plus each bank's networking hours). Every recommended application includes networking. Nothing is cold.
 3. **Adjust it:** pin banks you want to keep, remove ones you don't, and see what's "not this cycle." The What if page shows how more hours or a stronger profile would change your odds.
 
 ## Concepts used
 | Concept | Where |
 |---|---|
+| Multiple regression | Prediction model: ln(first-round rate) on school, GPA, year and experience dummies, fitted by least squares on simulated data |
 | Conditional probability | P(offer) = P(1st round) × P(superday given 1st round) × P(offer given superday) |
 | Independence | Applications treated as independent trials |
 | Binomial distribution | P(X ≥ 1) = 1 − (1 − p)^n, E[X], SD, applications needed for a target |
@@ -31,4 +32,4 @@ These are rough illustrative estimates of where a typical candidate with your pr
 - `lib/`: Chart.js and javascript-lp-solver, bundled so the tests work offline
 
 ## Validation
-`tests.html` runs 50 checks: textbook binomial examples (for example, n = 50 and p = 0.2 gives P(X ≥ 5) = 0.9815), the optimizer against brute-force enumeration on small cases, the profile multiplier and its caps, that network-only plans never contain a cold application, that pinned and removed banks are respected, that a stronger profile gives higher odds, and that the full bank list solves quickly. All tests pass.
+`tests.html` runs 62 checks: least-squares fits against hand-worked examples, that the regression recovers the effects used to simulate the data (within 10%), textbook binomial examples (for example, n = 50 and p = 0.2 gives P(X ≥ 5) = 0.9815), the optimizer against brute-force enumeration on small cases, the profile multiplier and its caps, that network-only plans never contain a cold application, that pinned and removed banks are respected, that a stronger profile gives higher odds, and that the full bank list solves quickly. All tests pass.

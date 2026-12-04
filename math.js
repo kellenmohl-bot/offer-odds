@@ -316,8 +316,9 @@
 
   /* ---------- Profile-based prediction (network for every job) ---------- */
   /*
-   * ROUGH, ILLUSTRATIVE ESTIMATES, not real data. A short "about you" quiz becomes one
-   * multiplier on P(1st round): average applicant = 1.0x. Later stages are unchanged.
+   * A short "about you" quiz becomes one multiplier on P(1st round): average applicant = 1.0x.
+   * Later stages are unchanged. PROFILE_FACTORS are the ASSUMED effects used only to
+   * generate the simulated data; the app uses the effects FITTED by regression below.
    */
   const PROFILE_FACTORS = {
     school: { target: 1.3, semiTarget: 1.0, nonTarget: 0.65 },
@@ -328,12 +329,134 @@
   const AVERAGE_PROFILE = { school: "semiTarget", gpa: "3.5-3.79", year: "junior", experience: "club" };
   const PROFILE_MIN = 0.3, PROFILE_MAX = 2.5;
 
-  function profileMultiplier(profile) {
+  /* ---------- Prediction model: simulated data + multiple regression ---------- */
+  /*
+   * SIMULATED DATA. No public dataset links student profiles to IB interview rates, so we
+   * simulate past candidates: each one networks + applies to some banks and lands some
+   * first-round interviews. The simulation uses ASSUMED effects (PROFILE_FACTORS above) plus
+   * random candidate-to-candidate noise. We then FIT a multiple regression to that data and
+   * the app uses the FITTED effects. With real outcome data, only the data step would change.
+   *
+   * Model (log-linear multiple regression with dummy variables):
+   *   ln(first-round rate) = b0 + b_school + b_gpa + b_year + b_experience + error
+   *   => P(1st round) = base x exp(b_school) x exp(b_gpa) x exp(b_year) x exp(b_experience)
+   * so exp(b) is each answer's multiplier versus the average applicant.
+   */
+  const SIM_WEIGHTS = {
+    school: { target: 0.3, semiTarget: 0.4, nonTarget: 0.3 },
+    gpa: { "3.8+": 0.25, "3.5-3.79": 0.35, "3.2-3.49": 0.25, "<3.2": 0.15 },
+    year: { junior: 0.6, sophomore: 0.25, senior: 0.15 },
+    experience: { ibPe: 0.15, finance: 0.25, club: 0.35, none: 0.25 },
+  };
+  const SIM_BASE_RATE = 0.22; // assumed networked first-round rate for the average applicant
+  const SIM_NOISE_SD = 0.25;  // unobserved candidate quality (lognormal)
+
+  // Small seeded random number generator so the simulated data are identical on every load.
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function simulateCandidates(n, seed) {
+    const rand = mulberry32(seed === undefined ? 2026 : seed);
+    const pick = (weights) => {
+      let u = rand(), last;
+      for (const k in weights) { last = k; u -= weights[k]; if (u < 0) return k; }
+      return last;
+    };
+    const gauss = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+    const rows = [];
+    for (let i = 0; i < (n || 1500); i++) {
+      const c = { id: i + 1 };
+      let m = 1;
+      Object.keys(SIM_WEIGHTS).forEach((k) => { c[k] = pick(SIM_WEIGHTS[k]); m *= PROFILE_FACTORS[k][c[k]]; });
+      const p = Math.min(0.95, SIM_BASE_RATE * m * Math.exp(SIM_NOISE_SD * gauss()));
+      c.applications = 15 + Math.floor(rand() * 21); // 15..35 networked applications
+      c.firstRounds = 0;
+      for (let j = 0; j < c.applications; j++) if (rand() < p) c.firstRounds++;
+      rows.push(c);
+    }
+    return rows;
+  }
+
+  // Ordinary least squares via the normal equations (X'X) b = X'y.
+  function olsFit(X, y) {
+    const n = X.length, k = X[0].length;
+    const A = Array.from({ length: k }, () => new Array(k).fill(0)), r = new Array(k).fill(0);
+    for (let i = 0; i < n; i++) for (let a = 0; a < k; a++) {
+      r[a] += X[i][a] * y[i];
+      for (let b = 0; b < k; b++) A[a][b] += X[i][a] * X[i][b];
+    }
+    // Invert X'X with Gauss-Jordan (k is small), then b = (X'X)^-1 X'y
+    const inv = A.map((row, i) => row.concat(Array.from({ length: k }, (_, j) => (i === j ? 1 : 0))));
+    for (let c = 0; c < k; c++) {
+      let piv = c;
+      for (let i = c + 1; i < k; i++) if (Math.abs(inv[i][c]) > Math.abs(inv[piv][c])) piv = i;
+      [inv[c], inv[piv]] = [inv[piv], inv[c]];
+      const d = inv[c][c];
+      for (let j = 0; j < 2 * k; j++) inv[c][j] /= d;
+      for (let i = 0; i < k; i++) if (i !== c) {
+        const f = inv[i][c];
+        for (let j = 0; j < 2 * k; j++) inv[i][j] -= f * inv[c][j];
+      }
+    }
+    const XtXinv = inv.map((row) => row.slice(k));
+    const coef = XtXinv.map((row) => row.reduce((s, v, j) => s + v * r[j], 0));
+    const yHat = X.map((row) => row.reduce((s, v, j) => s + v * coef[j], 0));
+    const mean = y.reduce((a, b) => a + b, 0) / n;
+    const sse = y.reduce((s, v, i) => s + (v - yHat[i]) ** 2, 0);
+    const sst = y.reduce((s, v) => s + (v - mean) ** 2, 0);
+    const s2 = sse / (n - k);
+    const se = XtXinv.map((row, j) => Math.sqrt(s2 * row[j]));
+    return { coef, se, r2: 1 - sse / sst, n, k, sse };
+  }
+
+  // Fit the profile model: dummy variables vs. the average applicant (the baseline category).
+  function fitProfileModel(rows) {
+    const terms = [];
+    Object.keys(PROFILE_FACTORS).forEach((k) => Object.keys(PROFILE_FACTORS[k]).forEach((v) => {
+      if (v !== AVERAGE_PROFILE[k]) terms.push([k, v]);
+    }));
+    const X = rows.map((c) => [1].concat(terms.map(([k, v]) => (c[k] === v ? 1 : 0))));
+    // +0.5 / +1 smoothing so a candidate with zero first rounds still has a finite log rate
+    const y = rows.map((c) => Math.log((c.firstRounds + 0.5) / (c.applications + 1)));
+    const fit = olsFit(X, y);
+    const factors = {};
+    Object.keys(PROFILE_FACTORS).forEach((k) => {
+      factors[k] = {};
+      Object.keys(PROFILE_FACTORS[k]).forEach((v) => { factors[k][v] = 1; });
+    });
+    const table = [{ term: "Intercept (average applicant)", coef: fit.coef[0], se: fit.se[0], t: fit.coef[0] / fit.se[0], multiplier: Math.exp(fit.coef[0]) }];
+    terms.forEach(([k, v], j) => {
+      const b = fit.coef[j + 1];
+      factors[k][v] = Math.exp(b);
+      table.push({ variable: k, level: v, term: k + " = " + v, coef: b, se: fit.se[j + 1], t: b / fit.se[j + 1], multiplier: Math.exp(b), assumed: PROFILE_FACTORS[k][v] });
+    });
+    return { factors, baseRate: Math.exp(fit.coef[0]), table, r2: fit.r2, n: fit.n, k: fit.k };
+  }
+
+  const SIMULATED_DATA = simulateCandidates(1500, 2026);
+  const FITTED_MODEL = fitProfileModel(SIMULATED_DATA);
+
+  function candidatesToCSV(rows) {
+    const cols = ["id", "school", "gpa", "year", "experience", "applications", "firstRounds"];
+    return cols.join(",") + "\n" + rows.map((r) => cols.map((c) => r[c]).join(",")).join("\n") + "\n";
+  }
+
+  // Profile multiplier from the FITTED regression (pass factors to use another set).
+  function profileMultiplier(profile, factorSet) {
+    const F = factorSet || FITTED_MODEL.factors;
     const p = Object.assign({}, AVERAGE_PROFILE, profile || {});
     const factors = {};
     let m = 1;
-    Object.keys(PROFILE_FACTORS).forEach((k) => {
-      const v = PROFILE_FACTORS[k][p[k]];
+    Object.keys(F).forEach((k) => {
+      const v = F[k][p[k]];
       factors[k] = v === undefined ? 1 : v;
       m *= factors[k];
     });
@@ -425,6 +548,8 @@
     pipelineAtLeastOne, pipelineDistribution, planToProbs,
     buildModel, solvePlan, summarizePlan, bruteForce, sensitivity,
     PROFILE_FACTORS, AVERAGE_PROFILE, profileMultiplier, predictTiers,
+    mulberry32, simulateCandidates, olsFit, fitProfileModel, candidatesToCSV,
+    SIMULATED_DATA, FITTED_MODEL,
     DEFAULT_TIERS, DEFAULT_SETTINGS, predictPlan, hoursNeeded,
   };
 });

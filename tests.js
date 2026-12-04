@@ -149,11 +149,35 @@
 
     // ---------- Profile prediction (network for every job) ----------
     check("Profile: average applicant = 1.0x", M.profileMultiplier(M.AVERAGE_PROFILE).multiplier, 1, 1e-12);
-    check("Profile: target + 3.8 + IB internship = 1.3 x 1.2 x 1.35",
-      M.profileMultiplier({ school: "target", gpa: "3.8+", experience: "ibPe" }).multiplier, 1.3 * 1.2 * 1.35, 1e-12);
+    check("Profile: multiplier = product of the four factors (assumed set)",
+      M.profileMultiplier({ school: "target", gpa: "3.8+", experience: "ibPe" }, M.PROFILE_FACTORS).multiplier, 1.3 * 1.2 * 1.35, 1e-12);
+    const fm = M.FITTED_MODEL.factors;
+    check("Profile: default multiplier uses the fitted regression factors",
+      M.profileMultiplier({ school: "target", gpa: "3.8+", experience: "ibPe" }).multiplier, fm.school.target * fm.gpa["3.8+"] * fm.experience.ibPe, 1e-12);
     check("Profile: weakest profile is capped at 0.3x",
       M.profileMultiplier({ school: "nonTarget", gpa: "<3.2", year: "sophomore", experience: "none" }).multiplier, 0.3, 1e-12);
     check("Profile: P(1st round) never above 95%", M.predictTiers([{ p1Cold: 0.5, p1Net: 0.6 }], 2.5)[0].p1Net, 0.95, 1e-12);
+
+    // ---------- Regression (prediction model) ----------
+    // Textbook-style check: y = 2 + 3x fits exactly
+    const lin = M.olsFit([[1, 1], [1, 2], [1, 3], [1, 4]], [5, 8, 11, 14]);
+    check("Regression: exact line y = 2 + 3x, intercept", lin.coef[0], 2, 1e-9);
+    check("Regression: exact line y = 2 + 3x, slope", lin.coef[1], 3, 1e-9);
+    check("Regression: exact fit has R^2 = 1", lin.r2, 1, 1e-9);
+    // Least squares on noisy points: x = 1..5, y = 2, 4, 5, 4, 5 -> slope 0.6, intercept 2.2
+    const ls = M.olsFit([1, 2, 3, 4, 5].map((x) => [1, x]), [2, 4, 5, 4, 5]);
+    check("Regression: least-squares slope = 0.6", ls.coef[1], 0.6, 1e-9);
+    check("Regression: least-squares intercept = 2.2", ls.coef[0], 2.2, 1e-9);
+    check("Regression: R^2 = 0.6", ls.r2, 0.6, 1e-9);
+    // Simulated data are deterministic (same seed -> same data)
+    const simA = M.simulateCandidates(50, 1), simB = M.simulateCandidates(50, 1);
+    check("Simulated data: same seed gives identical data", JSON.stringify(simA) === JSON.stringify(simB) ? 1 : 0, 1, 0);
+    check("Simulated data: 1,500 candidates", M.SIMULATED_DATA.length, 1500, 0);
+    // The fitted model recovers the assumed effects within 0.1
+    const worst = Math.max(...M.FITTED_MODEL.table.slice(1).map((r) => Math.abs(Math.log(r.multiplier / r.assumed))));
+    check("Regression: every fitted multiplier within 10% of the effect used to simulate the data", worst < 0.1 ? 1 : 0, 1, 0);
+    check("Regression: fitted baseline rate near the assumed 22%", M.FITTED_MODEL.baseRate, 0.22, 0.03);
+    check("Regression: average applicant still = 1.0x", M.profileMultiplier(M.AVERAGE_PROFILE).multiplier, 1, 1e-12);
 
     // Network-only knapsack vs brute force on a small case (named banks only)
     const nFirms = [
