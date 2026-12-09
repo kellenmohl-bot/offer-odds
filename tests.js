@@ -197,8 +197,40 @@
     const nd = M.planByFirm(nGroups, ns.plan);
     check("Network only: pinned bank E is chosen", nd[4] === "net" ? 1 : 0, 1, 0);
 
+    // ---------- Networking you've already done ----------
+    const nmul = (net, calls, quality) => M.networkingMultiplier(net, { calls, quality });
+    check("Networking: no calls yet = no change (1.0x)", nmul("High", "0", "good"), 1, 1e-12);
+    check("Networking: no history = no change (1.0x)", M.networkingMultiplier("High", null), 1, 1e-12);
+    check("Networking: 1-3 average calls at a Medium bank = 1.10x", nmul("Medium", "1-3", "average"), 1.1, 1e-12);
+    check("Networking: 4+ good calls at a High bank = 1 + 1.5 x 0.45", nmul("High", "4+", "good"), 1.675, 1e-12);
+    check("Networking: more calls help (4+ average > 1-3 average)", nmul("Medium", "4+", "average") > nmul("Medium", "1-3", "average") ? 1 : 0, 1, 0);
+    check("Networking: more calls help (4+ good > 1-3 good)", nmul("Medium", "4+", "good") > nmul("Medium", "1-3", "good") ? 1 : 0, 1, 0);
+    check("Networking: good calls beat average calls", nmul("Medium", "1-3", "good") > nmul("Medium", "1-3", "average") ? 1 : 0, 1, 0);
+    check("Networking: 1-3 good calls beat 4+ average calls", nmul("Medium", "1-3", "good") > nmul("Medium", "4+", "average") ? 1 : 0, 1, 0);
+    check("Networking: bad calls lower your odds", nmul("Medium", "1-3", "bad") < 1 && nmul("Medium", "4+", "bad") < nmul("Medium", "1-3", "bad") ? 1 : 0, 1, 0);
+    check("Networking: effect is bigger where networking matters more (High > Medium > Low)",
+      nmul("High", "4+", "good") > nmul("Medium", "4+", "good") && nmul("Medium", "4+", "good") > nmul("Low", "4+", "good") ? 1 : 0, 1, 0);
+    // Banks with different call histories must not be merged into one solver group
+    const hFirms = [
+      { name: "A", tierIndex: 1, difficulty: 2, network: "High", history: { calls: "4+", quality: "good" } },
+      { name: "B", tierIndex: 1, difficulty: 2, network: "High" },
+      { name: "C", tierIndex: 1, difficulty: 2, network: "High", history: { calls: "1-3", quality: "bad" } },
+    ];
+    const hGroups = M.expandForSolver(fTiers, hFirms, { networkOnly: true, namedOnly: true, ignoreTierMins: true });
+    check("Networking: banks with different call histories stay separate in the solver", hGroups.length, 3, 0);
+    const hg = { hoursPerWeek: 7, weeks: 1, hoursPerApp: 1 };
+    check("Networking: solver with call histories matches brute force",
+      M.solvePlan(hGroups, hg).expected, M.bruteForce(hGroups, hg).expected, 1e-9);
+
     // Full prediction on the built-in bank list
     if (typeof FIRM_DB !== "undefined") {
+      const base = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8);
+      const goodGS = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8, { history: { "Goldman Sachs": { calls: "4+", quality: "good" } } });
+      const badGS = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8, { history: { "Goldman Sachs": { calls: "1-3", quality: "bad" } } });
+      const gsOf = (r) => r.ranked.find((x) => x.name === "Goldman Sachs").pOffer;
+      check("Predict: good calls at Goldman raise its offer chance", gsOf(goodGS) > gsOf(base) ? 1 : 0, 1, 0);
+      check("Predict: bad calls at Goldman lower its offer chance", gsOf(badGS) < gsOf(base) ? 1 : 0, 1, 0);
+      check("Predict: Goldman with 4+ good calls = 1.675x its base offer chance", gsOf(goodGS) / gsOf(base), 1.675, 1e-9);
       const avg = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8);
       check("Predict: every decision is network or skip (never cold)",
         Object.values(avg.decisions).every((d) => d === "net" || d === "skip") ? 1 : 0, 1, 0);

@@ -128,11 +128,36 @@
   const DIFFICULTY_MULT = { 1: 1.5, 2: 1.25, 3: 1, 4: 0.75, 5: 0.5 };
   const NETWORK_MULT = { Low: 0.85, Medium: 1, High: 1.15 };
 
+  /*
+   * Networking you've ALREADY done with a bank (illustrative estimates).
+   * The base plan assumes you will network a typical amount. Logging calls you've had
+   * adjusts that bank's P(1st round): more and better calls help, bad calls hurt.
+   * The effect is scaled by how much networking matters at that bank.
+   *   multiplier = 1 + weight[bank networking importance] x effect[calls][quality]
+   * Design rules: more calls of the same quality help more; good > average;
+   * 1-3 GOOD calls beat 4+ AVERAGE calls; bad calls lower your odds.
+   */
+  const CALL_EFFECT = {
+    "0": { bad: 0, average: 0, good: 0 },
+    "1-3": { bad: -0.15, average: 0.1, good: 0.3 },
+    "4+": { bad: -0.25, average: 0.2, good: 0.45 },
+  };
+  const NETWORK_WEIGHT = { Low: 0.5, Medium: 1, High: 1.5 };
+
+  // history = { calls: "0" | "1-3" | "4+", quality: "bad" | "average" | "good" }
+  function networkingMultiplier(network, history) {
+    if (!history || !CALL_EFFECT[history.calls]) return 1;
+    const e = CALL_EFFECT[history.calls][history.quality || "average"];
+    const w = NETWORK_WEIGHT[network] === undefined ? 1 : NETWORK_WEIGHT[network];
+    return Math.max(0.5, 1 + w * (e || 0));
+  }
+
   function firmOdds(firm, tier) {
     const dm = DIFFICULTY_MULT[firm.difficulty] || 1;
     const nm = NETWORK_MULT[firm.network] || 1;
     const p1Cold = Math.min(0.95, tier.p1Cold * dm);
-    const p1Net = Math.max(p1Cold, Math.min(0.95, tier.p1Net * dm * nm));
+    const hm = networkingMultiplier(firm.network, firm.history);
+    const p1Net = Math.min(0.95, Math.max(p1Cold, tier.p1Net * dm * nm) * hm);
     return {
       name: firm.name,
       p1Cold,
@@ -142,6 +167,7 @@
       netHours: tier.netHours,
       difficultyMult: dm,
       networkMult: nm,
+      historyMult: hm,
     };
   }
 
@@ -163,7 +189,8 @@
       const named = (firms || []).map((f, j) => ({ f, j })).filter((x) => x.f.tierIndex === i);
       const byProfile = new Map();
       named.forEach(({ f, j }) => {
-        const key = [f.difficulty, f.network, !!f.mustApply].join("|");
+        const h = f.history && f.history.calls && f.history.calls !== "0" ? f.history.calls + ":" + (f.history.quality || "average") : "none";
+        const key = [f.difficulty, f.network, !!f.mustApply, h].join("|");
         if (!byProfile.has(key)) {
           byProfile.set(key, Object.assign(firmOdds(f, t), {
             firms: 0, minFirms: 0, tierIndex: i, minApps, kind: "firm",
@@ -494,9 +521,10 @@
     const pm = profileMultiplier(profile);
     const tiers = predictTiers(o.tiers || DEFAULT_TIERS, pm.multiplier);
     const pinned = new Set(o.pinned || []), removed = new Set(o.removed || []);
+    const history = o.history || {}; // { bankName: { calls, quality } }
     const firms = banks
       .filter((b) => !removed.has(b.name))
-      .map((b) => Object.assign({}, b, { tierIndex: tiers.findIndex((t) => t.name === b.tier), mustApply: pinned.has(b.name) }))
+      .map((b) => Object.assign({}, b, { tierIndex: tiers.findIndex((t) => t.name === b.tier), mustApply: pinned.has(b.name), history: history[b.name] || null }))
       .filter((b) => b.tierIndex >= 0);
     const g = { hoursPerWeek, weeks: settings.weeks, hoursPerApp: settings.hoursPerApp };
     const groups = expandForSolver(tiers, firms, { networkOnly: true, namedOnly: true, ignoreTierMins: true });
@@ -507,6 +535,7 @@
       const hours = g.hoursPerApp + t.netHours;
       return { name: f.name, tier: f.tier, difficulty: f.difficulty, network: f.network, note: f.note,
         pinned: f.mustApply, chosen: decisions[j] === "net", pOffer: pOfferNet, p1Round: odds.p1Net,
+        history: f.history, historyMult: odds.historyMult,
         hours, offersPerHour: pOfferNet / hours };
     }).sort((a, b) => b.offersPerHour - a.offersPerHour);
     return { profile: pm, tiers, groups, firms, g, sol, decisions, ranked,
@@ -545,6 +574,7 @@
   return {
     binomPMF, binomCDF, binomStats, probAtLeastOne, appsNeeded,
     funnel, firmOdds, expandForSolver, planByFirm, DIFFICULTY_MULT, NETWORK_MULT,
+    CALL_EFFECT, NETWORK_WEIGHT, networkingMultiplier,
     pipelineAtLeastOne, pipelineDistribution, planToProbs,
     buildModel, solvePlan, summarizePlan, bruteForce, sensitivity,
     PROFILE_FACTORS, AVERAGE_PROFILE, profileMultiplier, predictTiers,
