@@ -551,6 +551,63 @@
     return null;
   }
 
+  /* ---------- Bank size ordering and search ---------- */
+  // Bigger / more prestigious banks first: tier order, then harder banks first, then name.
+  const TIER_ORDER = ["Bulge Bracket", "Elite Boutique", "Middle Market", "Regional Boutique"];
+  const tierRank = (t) => { const i = TIER_ORDER.indexOf(t); return i < 0 ? TIER_ORDER.length : i; };
+  function compareBySize(a, b) {
+    return tierRank(a.tier) - tierRank(b.tier) || (b.difficulty || 0) - (a.difficulty || 0) || String(a.name).localeCompare(String(b.name));
+  }
+
+  // Common short names students type.
+  const BANK_ALIASES = {
+    "Goldman Sachs": ["gs", "goldman"],
+    "Morgan Stanley": ["ms"],
+    "J.P. Morgan": ["jpm", "jp morgan", "jpmorgan", "chase"],
+    "Bank of America": ["bofa", "baml", "boa", "merrill", "merrill lynch"],
+    "Citi": ["citigroup", "citibank"],
+    "Deutsche Bank": ["db"],
+    "Wells Fargo": ["wf", "wells"],
+    "Centerview Partners": ["cvp"],
+    "PJT Partners": ["pjt"],
+    "Evercore": ["evr"],
+    "Perella Weinberg Partners": ["pwp", "perella"],
+    "Moelis & Company": ["moelis"],
+    "Houlihan Lokey": ["hl", "houlihan"],
+    "RBC Capital Markets": ["rbc"],
+    "BMO Capital Markets": ["bmo"],
+    "Robert W. Baird": ["baird"],
+    "Harris Williams": ["hw"],
+    "KeyBanc Capital Markets": ["keybanc"],
+    "Truist Securities": ["suntrust"],
+    "Citizens JMP": ["jmp"],
+    "Brown Gibbons Lang": ["bgl"],
+    "D.A. Davidson": ["da davidson", "davidson"],
+    "Duff & Phelps (Kroll)": ["kroll", "duff"],
+    "TD Securities": ["td", "td cowen", "cowen"],
+  };
+  const norm = (x) => String(x || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+  const compact = (x) => norm(x).replace(/ /g, "");
+
+  // Filter banks by a typed query and sort bigger banks first.
+  // Matches the name (punctuation ignored, so "jp morgan" finds J.P. Morgan), common short names
+  // (GS, JPM, BofA...), and, for 3+ characters, the tier or note. Exact name / short-name hits come first.
+  function searchBanks(banks, query) {
+    const q = norm(query), qc = compact(query);
+    const list = (banks || []).slice();
+    if (!q) return list.sort(compareBySize);
+    const scored = [];
+    list.forEach((b) => {
+      const name = norm(b.name), aliases = (BANK_ALIASES[b.name] || []).map(norm);
+      const exact = name === q || compact(b.name) === qc || aliases.includes(q);
+      const hit = exact || name.includes(q) || compact(b.name).includes(qc) ||
+        aliases.some((a) => a.startsWith(q)) ||
+        (q.length >= 3 && (norm(b.tier).includes(q) || norm(b.note).split(" ").some((w) => w.startsWith(q))));
+      if (hit) scored.push({ b, exact });
+    });
+    return scored.sort((x, y) => (y.exact - x.exact) || compareBySize(x.b, y.b)).map((x) => x.b);
+  }
+
   /* ---------- Sensitivity (re-solve, like Solver Table) ---------- */
 
   function sensitivity(tiers, g, from, to) {
@@ -575,6 +632,7 @@
     binomPMF, binomCDF, binomStats, probAtLeastOne, appsNeeded,
     funnel, firmOdds, expandForSolver, planByFirm, DIFFICULTY_MULT, NETWORK_MULT,
     CALL_EFFECT, NETWORK_WEIGHT, networkingMultiplier,
+    TIER_ORDER, BANK_ALIASES, compareBySize, searchBanks,
     pipelineAtLeastOne, pipelineDistribution, planToProbs,
     buildModel, solvePlan, summarizePlan, bruteForce, sensitivity,
     PROFILE_FACTORS, AVERAGE_PROFILE, profileMultiplier, predictTiers,

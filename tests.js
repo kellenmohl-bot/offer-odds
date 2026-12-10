@@ -231,6 +231,23 @@
       check("Predict: good calls at Goldman raise its offer chance", gsOf(goodGS) > gsOf(base) ? 1 : 0, 1, 0);
       check("Predict: bad calls at Goldman lower its offer chance", gsOf(badGS) < gsOf(base) ? 1 : 0, 1, 0);
       check("Predict: Goldman with 4+ good calls = 1.675x its base offer chance", gsOf(goodGS) / gsOf(base), 1.675, 1e-9);
+
+      // Bank ordering and search
+      const names = (r) => r.map((x) => x.name);
+      const tierIdx = (r) => r.map((x) => M.TIER_ORDER.indexOf(x.tier));
+      const nonDecreasing = (arr) => arr.every((v, i) => i === 0 || v >= arr[i - 1]);
+      const all = M.searchBanks(FIRM_DB, "");
+      check("Search: empty search lists all 63 banks", all.length, 63, 0);
+      check("Search: bigger banks first (Bulge Bracket, Elite Boutique, Middle Market, Regional Boutique)", nonDecreasing(tierIdx(all)) ? 1 : 0, 1, 0);
+      check("Search: hardest bulge bracket first (Goldman Sachs)", all[0].name === "Goldman Sachs" ? 1 : 0, 1, 0);
+      check("Search: 'gs' finds Goldman Sachs first", M.searchBanks(FIRM_DB, "gs")[0].name === "Goldman Sachs" ? 1 : 0, 1, 0);
+      check("Search: 'jp morgan' and 'JPM' find J.P. Morgan", M.searchBanks(FIRM_DB, "jp morgan")[0].name === "J.P. Morgan" && M.searchBanks(FIRM_DB, "JPM")[0].name === "J.P. Morgan" ? 1 : 0, 1, 0);
+      check("Search: 'bofa' finds Bank of America", M.searchBanks(FIRM_DB, "bofa")[0].name === "Bank of America" ? 1 : 0, 1, 0);
+      check("Search: case-insensitive ('GOLDMAN')", names(M.searchBanks(FIRM_DB, "GOLDMAN")).join() === "Goldman Sachs" ? 1 : 0, 1, 0);
+      const eb = M.searchBanks(FIRM_DB, "elite");
+      check("Search: 'elite' returns only the 12 elite boutiques", eb.length === 12 && eb.every((x) => x.tier === "Elite Boutique") ? 1 : 0, 1, 0);
+      check("Search: matches stay bigger-first ('partners')", nonDecreasing(tierIdx(M.searchBanks(FIRM_DB, "partners"))) ? 1 : 0, 1, 0);
+      check("Search: no match returns nothing", M.searchBanks(FIRM_DB, "zzzz").length, 0, 0);
       const avg = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8);
       check("Predict: every decision is network or skip (never cold)",
         Object.values(avg.decisions).every((d) => d === "net" || d === "skip") ? 1 : 0, 1, 0);
