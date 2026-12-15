@@ -608,6 +608,21 @@
     return scored.sort((x, y) => (y.exact - x.exact) || compareBySize(x.b, y.b)).map((x) => x.b);
   }
 
+  /* ---------- Your selected banks ---------- */
+  // Odds for the banks the student has actually chosen (pinned), from predictPlan(...).ranked.
+  // status: "empty" = no banks chosen (no odds to show), "over" = the chosen banks need more
+  // hours than the student has, "ok" otherwise.
+  function evaluateSelection(ranked, names, hoursAvailable) {
+    const want = new Set(names || []);
+    const banks = (ranked || []).filter((b) => want.has(b.name));
+    const hoursNeeded = banks.reduce((s, b) => s + b.hours, 0);
+    const pNone = banks.reduce((s, b) => s * (1 - b.pOffer), 1);
+    const expected = banks.reduce((s, b) => s + b.pOffer, 0);
+    const status = banks.length === 0 ? "empty" : hoursNeeded > hoursAvailable + 1e-9 ? "over" : "ok";
+    return { status, count: banks.length, pAtLeastOne: banks.length ? 1 - pNone : 0, expected, hoursNeeded, hoursAvailable,
+      hoursShort: Math.max(0, hoursNeeded - hoursAvailable) };
+  }
+
   /* ---------- Sensitivity (re-solve, like Solver Table) ---------- */
 
   function sensitivity(tiers, g, from, to) {
@@ -632,7 +647,7 @@
     binomPMF, binomCDF, binomStats, probAtLeastOne, appsNeeded,
     funnel, firmOdds, expandForSolver, planByFirm, DIFFICULTY_MULT, NETWORK_MULT,
     CALL_EFFECT, NETWORK_WEIGHT, networkingMultiplier,
-    TIER_ORDER, BANK_ALIASES, compareBySize, searchBanks,
+    TIER_ORDER, BANK_ALIASES, compareBySize, searchBanks, evaluateSelection,
     pipelineAtLeastOne, pipelineDistribution, planToProbs,
     buildModel, solvePlan, summarizePlan, bruteForce, sensitivity,
     PROFILE_FACTORS, AVERAGE_PROFILE, profileMultiplier, predictTiers,

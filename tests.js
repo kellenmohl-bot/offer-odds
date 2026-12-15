@@ -248,6 +248,21 @@
       check("Search: 'elite' returns only the 12 elite boutiques", eb.length === 12 && eb.every((x) => x.tier === "Elite Boutique") ? 1 : 0, 1, 0);
       check("Search: matches stay bigger-first ('partners')", nonDecreasing(tierIdx(M.searchBanks(FIRM_DB, "partners"))) ? 1 : 0, 1, 0);
       check("Search: no match returns nothing", M.searchBanks(FIRM_DB, "zzzz").length, 0, 0);
+
+      // Odds for the banks you chose
+      const r8 = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8);
+      const H8 = 8 * 12;
+      const none = M.evaluateSelection(r8.ranked, [], H8);
+      check("Selection: no banks chosen = 'empty' (no odds shown)", none.status === "empty" && none.pAtLeastOne === 0 ? 1 : 0, 1, 0);
+      const two = M.evaluateSelection(r8.ranked, ["Goldman Sachs", "Stifel"], H8);
+      const pg = r8.ranked.find((b) => b.name === "Goldman Sachs").pOffer, ps = r8.ranked.find((b) => b.name === "Stifel").pOffer;
+      check("Selection: P(at least one) = 1 - (1-p1)(1-p2)", two.pAtLeastOne, 1 - (1 - pg) * (1 - ps), 1e-12);
+      check("Selection: 2 banks fit in 96 hours ('ok')", two.status === "ok" ? 1 : 0, 1, 0);
+      const allNames = FIRM_DB.map((b) => b.name);
+      const tooMany = M.evaluateSelection(r8.ranked, allNames, H8);
+      check("Selection: all 63 banks at 8 hrs/week is 'over' (too many banks)", tooMany.status === "over" && tooMany.hoursShort > 0 ? 1 : 0, 1, 0);
+      const chosen = r8.ranked.filter((b) => b.chosen).map((b) => b.name);
+      check("Selection: the optimizer's own list matches its solver odds", M.evaluateSelection(r8.ranked, chosen, H8).pAtLeastOne, r8.sol.pAtLeastOne, 1e-9);
       const avg = M.predictPlan(FIRM_DB, M.AVERAGE_PROFILE, 8);
       check("Predict: every decision is network or skip (never cold)",
         Object.values(avg.decisions).every((d) => d === "net" || d === "skip") ? 1 : 0, 1, 0);
